@@ -11,6 +11,7 @@ import {
 } from 'ionicons/icons';
 import { StorageService } from './core/services/storage.service';
 import { MigrationService } from './core/services/migration.service';
+import { VersionCheckService } from './core/services/version-check.service';
 
 @Component({
   selector: 'app-root',
@@ -22,7 +23,8 @@ import { MigrationService } from './core/services/migration.service';
 export class AppComponent implements OnInit {
   constructor(
     private storageService: StorageService,
-    private migrationService: MigrationService
+    private migrationService: MigrationService,
+    private versionCheckService: VersionCheckService
   ) {
     addIcons({
       cartOutline,
@@ -39,6 +41,7 @@ export class AppComponent implements OnInit {
       (window as any).storageService = this.storageService;
       await this.migrationService.checkAndMigrate();
       await this.migrationService.cleanupAndDeduplicate();
+      this.versionCheckService.checkVersion();
     } catch (err) {
       console.warn('[AppComponent] Inicialização do storage ou migração:', err);
     }
