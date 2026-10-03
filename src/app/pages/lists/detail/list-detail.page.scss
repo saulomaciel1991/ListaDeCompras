@@ -1,3 +1,14 @@
+.filter-toolbar {
+  --padding-top: 0;
+  --padding-bottom: 0;
+  --min-height: 40px;
+
+  .category-filter-item {
+    --min-height: 40px;
+    font-size: 0.85rem;
+  }
+}
+
 .list-detail-content {
   --padding-bottom: 72px;
 }
@@ -25,6 +36,45 @@
     .category-count {
       color: var(--ion-color-medium);
       font-weight: 500;
+      margin-left: auto;
+      font-size: 0.78rem;
+    }
+
+    &.completed {
+      opacity: 0.8;
+      background: var(--ion-color-step-50);
+      border-left: 3px solid var(--ion-color-success);
+    }
+  }
+
+  .purchased-divider {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--ion-color-step-50);
+    border-top: 1px dashed var(--ion-color-step-200);
+    border-bottom: 1px dashed var(--ion-color-step-200);
+    padding: 8px 16px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--ion-color-step-700);
+    cursor: pointer;
+    user-select: none;
+
+    ion-icon {
+      font-size: 14px;
+      color: var(--ion-color-primary);
+    }
+
+    .purchased-title {
+      font-weight: 600;
+    }
+
+    .purchased-hint {
+      margin-left: auto;
+      font-size: 0.7rem;
+      font-weight: 400;
+      color: var(--ion-color-medium);
     }
   }
 }
@@ -32,6 +82,10 @@
 .items-list {
   background: transparent;
   padding: 0;
+
+  &.purchased-list {
+    opacity: 0.9;
+  }
 }
 
 .item-row {

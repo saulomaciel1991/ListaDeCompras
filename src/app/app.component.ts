@@ -36,6 +36,7 @@ export class AppComponent implements OnInit {
     try {
       await this.storageService.init();
       await this.migrationService.checkAndMigrate();
+      await this.migrationService.cleanupAndDeduplicate();
     } catch (err) {
       console.warn('[AppComponent] Inicialização do storage ou migração:', err);
     }

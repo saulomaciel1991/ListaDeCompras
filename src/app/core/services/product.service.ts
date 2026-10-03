@@ -72,6 +72,10 @@ export class ProductService {
     );
 
     if (existing) {
+      if (!existing.category_id && categoryId) {
+        existing.category_id = categoryId;
+        await this.update(existing);
+      }
       return existing;
     }
 

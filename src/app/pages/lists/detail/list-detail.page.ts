@@ -25,7 +25,10 @@ import {
   alertCircleOutline,
   chevronDownOutline,
   chevronUpOutline,
+  chevronForwardOutline,
   refreshOutline,
+  searchOutline,
+  filterOutline,
 } from 'ionicons/icons';
 import { ListService } from '../../../core/services/list.service';
 import { ListItemService } from '../../../core/services/list-item.service';
@@ -41,12 +44,15 @@ import {
 import { ShoppingList } from '../../../core/models/list.model';
 import { ListItem } from '../../../core/models/list-item.model';
 import { Product, ConversionType } from '../../../core/models/product.model';
+import { Category } from '../../../core/models/category.model';
 import { UserDefaults } from '../../../core/models/user-defaults.model';
 
 interface CategoryGroup {
   categoryId: string | null;
   categoryName: string;
   orderIndex: number;
+  pendingItems: ListItem[];
+  purchasedItems: ListItem[];
   items: ListItem[];
 }
 
@@ -62,7 +68,11 @@ export class ListDetailPage implements OnInit, OnDestroy {
   shoppingList: ShoppingList | null = null;
   groupedItems: CategoryGroup[] = [];
   allItems: ListItem[] = [];
+  categories: Category[] = [];
+  searchTerm = '';
+  selectedCategoryId = '';
   isLoading = false;
+  collapsedCategories: { [key: string]: boolean } = {};
   private sub = new Subscription();
   private isLocalToggle = false;
 
@@ -85,16 +95,16 @@ export class ListDetailPage implements OnInit, OnDestroy {
   productSearchTerm = '';
   selectedProduct: Product | null = null;
 
-  // Formulário do Item
+  // Formulário do Item (Strings flexíveis para suportar vírgula pt-BR)
   formBrand = '';
-  formQuantity = 1;
+  formQuantity = '1';
   formUnitPrimary = 'un';
   formConversionType: ConversionType = 'MULTIPLY';
-  formConversionFactor = 1.0;
+  formConversionFactor = '1';
   formUnitSecondary = 'un';
-  formUnitPricePrimary = 0.0;
-  formPricePerSecondaryUnit = 0.0;
-  formTotalPrice = 0.0;
+  formUnitPricePrimary = '';
+  formPricePerSecondaryUnit = '';
+  formTotalPrice = '';
 
   public currencyFormatter = new Intl.NumberFormat('pt-BR', {
     style: 'currency',
@@ -132,7 +142,10 @@ export class ListDetailPage implements OnInit, OnDestroy {
       alertCircleOutline,
       chevronDownOutline,
       chevronUpOutline,
+      chevronForwardOutline,
       refreshOutline,
+      searchOutline,
+      filterOutline,
     });
   }
 
@@ -151,6 +164,7 @@ export class ListDetailPage implements OnInit, OnDestroy {
           key === STORAGE_KEYS.LIST_ITEMS ||
           key === STORAGE_KEYS.LISTS ||
           key === STORAGE_KEYS.PRODUCTS ||
+          key === STORAGE_KEYS.CATEGORIES ||
           key === '*'
         ) {
           this.ngZone.run(() => this.carregarDados(false));
@@ -169,16 +183,21 @@ export class ListDetailPage implements OnInit, OnDestroy {
     }
   }
 
+  get hasUncategorizedItems(): boolean {
+    return this.allItems.some((it) => !it.category_id);
+  }
+
   async carregarDados(showLoading = true) {
     if (showLoading && this.allItems.length === 0) {
       this.isLoading = true;
       this.cdr.detectChanges();
     }
     try {
-      const [list, items, prods] = await Promise.all([
+      const [list, items, prods, cats] = await Promise.all([
         this.listService.getById(this.listId),
         this.listItemService.getByListId(this.listId),
         this.productService.getAll(),
+        this.categoryService.getAll(),
       ]);
 
       if (!list) {
@@ -190,7 +209,8 @@ export class ListDetailPage implements OnInit, OnDestroy {
       this.shoppingList = list;
       this.allItems = items;
       this.catalogProducts = prods;
-      this.agruparItensPorCategoria(items);
+      this.categories = cats;
+      this.aplicarFiltros();
       this.recalcularTotais();
     } catch (err) {
       console.error('Erro ao carregar dados da lista:', err);
@@ -201,25 +221,104 @@ export class ListDetailPage implements OnInit, OnDestroy {
     }
   }
 
+  onSearchChange(event?: any) {
+    if (event && event.detail !== undefined) {
+      this.searchTerm = event.detail.value || '';
+    }
+    this.aplicarFiltros();
+  }
+
+  onSearchClear() {
+    this.searchTerm = '';
+    this.aplicarFiltros();
+  }
+
+  onCategoryChange(event?: any) {
+    if (event && event.detail !== undefined) {
+      this.selectedCategoryId = event.detail.value || '';
+    }
+    this.aplicarFiltros();
+  }
+
+  limparFiltros() {
+    this.searchTerm = '';
+    this.selectedCategoryId = '';
+    this.aplicarFiltros();
+  }
+
+  aplicarFiltros() {
+    let filtrados = [...this.allItems];
+
+    // Filtro de texto (nome do produto ou marca)
+    const termo = (this.searchTerm || '').trim().toLowerCase();
+    if (termo) {
+      filtrados = filtrados.filter((it) =>
+        (it.product_name || '').toLowerCase().includes(termo) ||
+        (it.brand || '').toLowerCase().includes(termo)
+      );
+    }
+
+    // Filtro por categoria (ou sem categoria canônico OUTROS)
+    if (this.selectedCategoryId) {
+      if (this.selectedCategoryId === 'OUTROS') {
+        filtrados = filtrados.filter((it) => !it.category_id);
+      } else {
+        filtrados = filtrados.filter((it) => it.category_id === this.selectedCategoryId);
+      }
+    }
+
+    this.agruparItensPorCategoria(filtrados);
+    this.cdr.detectChanges();
+  }
+
   agruparItensPorCategoria(items: ListItem[]) {
     const groupsMap = new Map<string, CategoryGroup>();
 
     for (const item of items) {
-      const key = item.category_id || 'OUTROS';
+      // Se não tiver category_id válido, agrupa sob a chave canônica 'OUTROS'
+      const key = item.category_id ? item.category_id : 'OUTROS';
       if (!groupsMap.has(key)) {
         groupsMap.set(key, {
           categoryId: item.category_id || null,
-          categoryName: item.category_name || 'OUTROS',
-          orderIndex: item.category_order_index ?? 999,
+          categoryName: item.category_id ? (item.category_name || 'OUTROS') : 'OUTROS',
+          orderIndex: item.category_id ? (item.category_order_index ?? 999) : 9999,
+          pendingItems: [],
+          purchasedItems: [],
           items: [],
         });
       }
-      groupsMap.get(key)!.items.push(item);
+
+      const group = groupsMap.get(key)!;
+      if (item.is_checked === 1) {
+        group.purchasedItems.push(item);
+      } else {
+        group.pendingItems.push(item);
+      }
     }
 
-    this.groupedItems = Array.from(groupsMap.values()).sort(
-      (a, b) => a.orderIndex - b.orderIndex || a.categoryName.localeCompare(b.categoryName)
-    );
+    // Ordena itens dentro de cada corredor
+    for (const group of groupsMap.values()) {
+      group.pendingItems.sort((a, b) =>
+        (a.product_name || '').localeCompare(b.product_name || '')
+      );
+      group.purchasedItems.sort((a, b) =>
+        (a.product_name || '').localeCompare(b.product_name || '')
+      );
+      group.items = [...group.pendingItems, ...group.purchasedItems];
+    }
+
+    // Corredores com itens pendentes primeiro; corredores 100% concluídos ao final
+    this.groupedItems = Array.from(groupsMap.values()).sort((a, b) => {
+      const aDone = a.pendingItems.length === 0 ? 1 : 0;
+      const bDone = b.pendingItems.length === 0 ? 1 : 0;
+      if (aDone !== bDone) {
+        return aDone - bDone;
+      }
+      if (a.orderIndex !== b.orderIndex) {
+        return a.orderIndex - b.orderIndex;
+      }
+      return a.categoryName.localeCompare(b.categoryName);
+    });
   }
 
   recalcularTotais() {
@@ -238,6 +337,9 @@ export class ListDetailPage implements OnInit, OnDestroy {
   async toggleChecked(item: ListItem) {
     const novoStatus = item.is_checked === 1 ? 0 : 1;
     item.is_checked = novoStatus;
+
+    // Reorganiza imediatamente na memória respeitando filtros ativos (resposta instantânea)
+    this.aplicarFiltros();
     this.recalcularTotais();
 
     this.isLocalToggle = true;
@@ -246,12 +348,22 @@ export class ListDetailPage implements OnInit, OnDestroy {
     } catch (err) {
       console.error('Erro ao alternar carrinho:', err);
       item.is_checked = novoStatus === 1 ? 0 : 1; // reverte em falha
+      this.aplicarFiltros();
       this.recalcularTotais();
     } finally {
       setTimeout(() => {
         this.isLocalToggle = false;
-      }, 100);
+      }, 150);
     }
+  }
+
+  toggleCollapsePurchased(groupKey: string) {
+    this.collapsedCategories[groupKey] = !this.collapsedCategories[groupKey];
+    this.cdr.detectChanges();
+  }
+
+  isPurchasedCollapsed(groupKey: string): boolean {
+    return !!this.collapsedCategories[groupKey];
   }
 
   trackByGroupId(index: number, group: CategoryGroup): string {
@@ -270,14 +382,14 @@ export class ListDetailPage implements OnInit, OnDestroy {
     this.filteredCatalog = [];
 
     this.formBrand = '';
-    this.formQuantity = this.userDefaults.default_quantity || 1;
+    this.formQuantity = this.formatBrQuantity(this.userDefaults.default_quantity || 1);
     this.formUnitPrimary = this.userDefaults.default_unit_primary || 'un';
     this.formConversionType = this.userDefaults.default_conversion_type || 'MULTIPLY';
-    this.formConversionFactor = this.userDefaults.default_conversion_factor || 1.0;
+    this.formConversionFactor = this.formatBrQuantity(this.userDefaults.default_conversion_factor || 1.0);
     this.formUnitSecondary = this.userDefaults.default_unit_secondary || 'un';
-    this.formUnitPricePrimary = 0.0;
-    this.formPricePerSecondaryUnit = 0.0;
-    this.formTotalPrice = 0.0;
+    this.formUnitPricePrimary = '';
+    this.formPricePerSecondaryUnit = '';
+    this.formTotalPrice = '';
 
     this.isModalOpen = true;
     this.cdr.detectChanges();
@@ -292,14 +404,14 @@ export class ListDetailPage implements OnInit, OnDestroy {
     this.filteredCatalog = [];
 
     this.formBrand = item.brand || '';
-    this.formQuantity = item.purchase_quantity;
+    this.formQuantity = this.formatBrQuantity(item.purchase_quantity);
     this.formUnitPrimary = item.unit_primary;
     this.formConversionType = item.conversion_type;
-    this.formConversionFactor = item.conversion_factor;
+    this.formConversionFactor = this.formatBrQuantity(item.conversion_factor);
     this.formUnitSecondary = item.unit_secondary;
-    this.formUnitPricePrimary = item.unit_price_primary;
-    this.formPricePerSecondaryUnit = item.price_per_secondary_unit;
-    this.formTotalPrice = item.total_price;
+    this.formUnitPricePrimary = item.unit_price_primary > 0 ? this.formatBrCurrency(item.unit_price_primary) : '';
+    this.formPricePerSecondaryUnit = item.price_per_secondary_unit > 0 ? this.formatBrSecondary(item.price_per_secondary_unit) : '';
+    this.formTotalPrice = item.total_price > 0 ? this.formatBrCurrency(item.total_price) : '';
 
     this.isModalOpen = true;
     this.cdr.detectChanges();
@@ -328,7 +440,7 @@ export class ListDetailPage implements OnInit, OnDestroy {
     this.productSearchTerm = prod.name;
     this.formUnitPrimary = prod.unit_primary;
     this.formConversionType = prod.conversion_type;
-    this.formConversionFactor = prod.conversion_factor;
+    this.formConversionFactor = this.formatBrQuantity(prod.conversion_factor);
     this.formUnitSecondary = prod.unit_secondary;
     this.filteredCatalog = [];
 
@@ -358,22 +470,147 @@ export class ListDetailPage implements OnInit, OnDestroy {
     }
   }
 
+  // Helpers de Formatação e Parse pt-BR
+  parseBrDecimal(val: any): number {
+    if (val === null || val === undefined) return 0;
+    if (typeof val === 'number') return isNaN(val) ? 0 : val;
+    let str = String(val).trim();
+    if (!str) return 0;
+
+    // Se contiver tanto '.' quanto ',', no Brasil '.' é milhar e ',' é decimal (ex: 1.250,50)
+    if (str.includes('.') && str.includes(',')) {
+      str = str.replace(/\./g, '').replace(',', '.');
+    } else if (str.includes(',')) {
+      // Apenas vírgula: é o separador decimal brasileiro (ex: 10,50)
+      str = str.replace(',', '.');
+    }
+
+    const num = parseFloat(str);
+    return isNaN(num) ? 0 : num;
+  }
+
+  formatBrCurrency(val: number): string {
+    if (!val || val <= 0) return '';
+    return val.toLocaleString('pt-BR', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+  }
+
+  formatBrSecondary(val: number): string {
+    if (!val || val <= 0) return '';
+    return val.toLocaleString('pt-BR', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 4,
+    });
+  }
+
+  formatBrQuantity(val: number): string {
+    if (!val || val <= 0) return '';
+    if (Number.isInteger(val)) {
+      return String(val);
+    }
+    return val.toLocaleString('pt-BR', {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 3,
+    });
+  }
+
   // Motor Reativo de Cálculos
   onFieldChange(source: PricingSource) {
+    const qty = this.parseBrDecimal(this.formQuantity) || 1;
+    const factor = this.parseBrDecimal(this.formConversionFactor) || 1;
+    const type = this.formConversionType || 'MULTIPLY';
+    const up = this.parseBrDecimal(this.formUnitPricePrimary);
+    const us = this.parseBrDecimal(this.formPricePerSecondaryUnit);
+    const pt = this.parseBrDecimal(this.formTotalPrice);
+
     const state: PricingState = {
-      purchase_quantity: Number(this.formQuantity) || 1,
-      conversion_type: this.formConversionType,
-      conversion_factor: Number(this.formConversionFactor) || 1,
-      unit_price_primary: Number(this.formUnitPricePrimary) || 0,
-      price_per_secondary_unit: Number(this.formPricePerSecondaryUnit) || 0,
-      total_price: Number(this.formTotalPrice) || 0,
+      purchase_quantity: qty,
+      conversion_type: type,
+      conversion_factor: factor,
+      unit_price_primary: up,
+      price_per_secondary_unit: us,
+      total_price: pt,
     };
 
     const newState = this.pricingEngine.recalculate(state, source);
 
-    this.formUnitPricePrimary = newState.unit_price_primary;
-    this.formPricePerSecondaryUnit = newState.price_per_secondary_unit;
-    this.formTotalPrice = newState.total_price;
+    switch (source) {
+      case 'unit_price_primary':
+        // Usuário digitando no Valor Unitário:
+        // Mantém formUnitPricePrimary intacto (evita quebrar digitação/vírgula do usuário)
+        this.formTotalPrice = newState.total_price > 0 ? this.formatBrCurrency(newState.total_price) : '';
+        this.formPricePerSecondaryUnit = newState.price_per_secondary_unit > 0 ? this.formatBrSecondary(newState.price_per_secondary_unit) : '';
+        break;
+
+      case 'total_price':
+        // Usuário digitando no Preço Total:
+        // Mantém formTotalPrice intacto
+        this.formUnitPricePrimary = newState.unit_price_primary > 0 ? this.formatBrCurrency(newState.unit_price_primary) : '';
+        this.formPricePerSecondaryUnit = newState.price_per_secondary_unit > 0 ? this.formatBrSecondary(newState.price_per_secondary_unit) : '';
+        break;
+
+      case 'purchase_quantity':
+        // Quantidade mudou:
+        if (up > 0) {
+          this.formTotalPrice = newState.total_price > 0 ? this.formatBrCurrency(newState.total_price) : '';
+        } else if (pt > 0) {
+          this.formUnitPricePrimary = newState.unit_price_primary > 0 ? this.formatBrCurrency(newState.unit_price_primary) : '';
+        }
+        break;
+
+      case 'unit_price_secondary':
+        // Usuário digitando no Preço Secundário (modo completo)
+        this.formUnitPricePrimary = newState.unit_price_primary > 0 ? this.formatBrCurrency(newState.unit_price_primary) : '';
+        this.formTotalPrice = newState.total_price > 0 ? this.formatBrCurrency(newState.total_price) : '';
+        break;
+
+      case 'conversion':
+        // Mudança no tipo de conversão ou fator
+        this.formPricePerSecondaryUnit = newState.price_per_secondary_unit > 0 ? this.formatBrSecondary(newState.price_per_secondary_unit) : '';
+        break;
+    }
+  }
+
+  onFieldBlur(field: 'purchase_quantity' | 'unit_price_primary' | 'total_price' | 'unit_price_secondary' | 'conversion') {
+    switch (field) {
+      case 'purchase_quantity': {
+        const qty = this.parseBrDecimal(this.formQuantity);
+        if (qty > 0) {
+          this.formQuantity = this.formatBrQuantity(qty);
+        }
+        break;
+      }
+      case 'unit_price_primary': {
+        const up = this.parseBrDecimal(this.formUnitPricePrimary);
+        if (up > 0) {
+          this.formUnitPricePrimary = this.formatBrCurrency(up);
+        }
+        break;
+      }
+      case 'total_price': {
+        const pt = this.parseBrDecimal(this.formTotalPrice);
+        if (pt > 0) {
+          this.formTotalPrice = this.formatBrCurrency(pt);
+        }
+        break;
+      }
+      case 'unit_price_secondary': {
+        const us = this.parseBrDecimal(this.formPricePerSecondaryUnit);
+        if (us > 0) {
+          this.formPricePerSecondaryUnit = this.formatBrSecondary(us);
+        }
+        break;
+      }
+      case 'conversion': {
+        const factor = this.parseBrDecimal(this.formConversionFactor);
+        if (factor > 0) {
+          this.formConversionFactor = this.formatBrQuantity(factor);
+        }
+        break;
+      }
+    }
   }
 
   async alternarModoVisualizacao() {
@@ -400,6 +637,24 @@ export class ListDetailPage implements OnInit, OnDestroy {
         this.catalogProducts.push(prod);
       }
 
+      const finalQuantity = this.parseBrDecimal(this.formQuantity) || 1;
+      let finalUnitPrice = this.parseBrDecimal(this.formUnitPricePrimary);
+      let finalTotalPrice = this.parseBrDecimal(this.formTotalPrice);
+
+      // Garantir consistência caso um tenha sido informado e o outro não
+      if (finalUnitPrice > 0 && finalTotalPrice === 0) {
+        finalTotalPrice = this.pricingEngine.round2(finalUnitPrice * finalQuantity);
+      } else if (finalTotalPrice > 0 && finalUnitPrice === 0) {
+        finalUnitPrice = this.pricingEngine.round2(finalTotalPrice / finalQuantity);
+      }
+
+      const factor = this.parseBrDecimal(this.formConversionFactor) || 1.0;
+      const finalSecondaryPrice =
+        this.parseBrDecimal(this.formPricePerSecondaryUnit) ||
+        (this.formConversionType === 'MULTIPLY'
+          ? this.pricingEngine.round4(finalUnitPrice / factor)
+          : this.pricingEngine.round4(finalUnitPrice * factor));
+
       if (this.isEditing && this.editingItemId) {
         const itemExistente = this.allItems.find((it) => it.id === this.editingItemId);
         await this.listItemService.update({
@@ -407,14 +662,14 @@ export class ListDetailPage implements OnInit, OnDestroy {
           list_id: this.listId,
           product_id: prod.id,
           brand: this.formBrand.trim(),
-          purchase_quantity: Number(this.formQuantity) || 1,
+          purchase_quantity: finalQuantity,
           unit_primary: this.formUnitPrimary || 'un',
           conversion_type: this.formConversionType,
-          conversion_factor: Number(this.formConversionFactor) || 1.0,
+          conversion_factor: factor,
           unit_secondary: this.formUnitSecondary || 'un',
-          unit_price_primary: Number(this.formUnitPricePrimary) || 0,
-          price_per_secondary_unit: Number(this.formPricePerSecondaryUnit) || 0,
-          total_price: Number(this.formTotalPrice) || 0,
+          unit_price_primary: finalUnitPrice,
+          price_per_secondary_unit: finalSecondaryPrice,
+          total_price: finalTotalPrice,
           is_checked: itemExistente?.is_checked || 0,
           created_at: itemExistente?.created_at || new Date().toISOString(),
         });
@@ -424,14 +679,14 @@ export class ListDetailPage implements OnInit, OnDestroy {
           list_id: this.listId,
           product_id: prod.id,
           brand: this.formBrand.trim(),
-          purchase_quantity: Number(this.formQuantity) || 1,
+          purchase_quantity: finalQuantity,
           unit_primary: this.formUnitPrimary || 'un',
           conversion_type: this.formConversionType,
-          conversion_factor: Number(this.formConversionFactor) || 1.0,
+          conversion_factor: factor,
           unit_secondary: this.formUnitSecondary || 'un',
-          unit_price_primary: Number(this.formUnitPricePrimary) || 0,
-          price_per_secondary_unit: Number(this.formPricePerSecondaryUnit) || 0,
-          total_price: Number(this.formTotalPrice) || 0,
+          unit_price_primary: finalUnitPrice,
+          price_per_secondary_unit: finalSecondaryPrice,
+          total_price: finalTotalPrice,
           is_checked: 0,
         });
         this.mostrarToast('Item adicionado à lista!');

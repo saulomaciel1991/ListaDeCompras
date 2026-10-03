@@ -23,10 +23,11 @@ export class ListItemService {
    * Retorna os itens de uma lista específica, agrupados e enriquecidos com comparação de referência
    */
   async getByListId(listId: string): Promise<ListItem[]> {
-    const [rawItems, products, categories] = await Promise.all([
+    const [rawItems, products, categories, rawLists] = await Promise.all([
       this.getRawItems(),
       (this.storage.get<Product[]>(STORAGE_KEYS.PRODUCTS)) || [],
       (this.storage.get<Category[]>(STORAGE_KEYS.CATEGORIES)) || [],
+      (this.storage.get<any[]>(STORAGE_KEYS.LISTS)) || [],
     ]);
 
     const productMap = new Map<string, Product>();
@@ -35,18 +36,45 @@ export class ListItemService {
     const categoryMap = new Map<string, Category>();
     (categories || []).forEach((c) => categoryMap.set(c.id, c));
 
+    // Indexa itens da lista de referência em memória para busca O(1)
+    const refList = (rawLists || []).find((l) => l.is_reference_price === 1);
+    const refItemsByProduct = new Map<string, ListItem[]>();
+    if (refList) {
+      for (const item of rawItems) {
+        if (item.list_id === refList.id && (item.total_price || 0) > 0) {
+          if (!refItemsByProduct.has(item.product_id)) {
+            refItemsByProduct.set(item.product_id, []);
+          }
+          refItemsByProduct.get(item.product_id)!.push(item);
+        }
+      }
+    }
+
     const listItems = rawItems.filter((i) => i.list_id === listId);
 
-    // Enriquecer com dados do produto e comparativo de preço da referência
+    // Enriquecer com dados do produto e comparativo de preço da referência em memória (0 leituras assíncronas)
     const enrichedItems: ListItem[] = [];
     for (const item of listItems) {
       const prod = productMap.get(item.product_id);
       const cat = prod?.category_id ? categoryMap.get(prod.category_id) : undefined;
 
-      const refPrice = await this.listService.getHistoricalReferencePrice(
-        item.product_id,
-        item.brand
-      );
+      let refPrice: { price_per_secondary_unit: number; brand: string } | null = null;
+      const refMatches = refItemsByProduct.get(item.product_id);
+      if (refMatches && refMatches.length > 0) {
+        const cleanBrand = (item.brand || '').trim().toLowerCase();
+        const sorted = [...refMatches].sort((a, b) => {
+          const aBrandMatch = (a.brand || '').trim().toLowerCase() === cleanBrand ? 0 : 1;
+          const bBrandMatch = (b.brand || '').trim().toLowerCase() === cleanBrand ? 0 : 1;
+          if (aBrandMatch !== bBrandMatch) {
+            return aBrandMatch - bBrandMatch;
+          }
+          return (b.created_at || '').localeCompare(a.created_at || '');
+        });
+        refPrice = {
+          price_per_secondary_unit: sorted[0].price_per_secondary_unit,
+          brand: sorted[0].brand || '',
+        };
+      }
 
       let priceStatus: ListItem['price_status'] = 'no_reference';
       let diffPercent: number | undefined;
@@ -63,7 +91,7 @@ export class ListItemService {
       enrichedItems.push({
         ...item,
         product_name: prod?.name || 'Produto Desconhecido',
-        category_id: prod?.category_id,
+        category_id: cat ? prod?.category_id : null,
         category_name: cat?.name || 'OUTROS',
         category_order_index: cat ? cat.order_index : 999,
         reference_price_per_secondary_unit: refPrice?.price_per_secondary_unit,

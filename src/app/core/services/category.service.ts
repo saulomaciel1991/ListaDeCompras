@@ -34,9 +34,9 @@ export class CategoryService {
    * Busca ou cria uma categoria pelo nome (case-insensitive)
    */
   async getOrCreate(name: string): Promise<Category> {
-    const trimmed = name.trim().toUpperCase();
+    const trimmed = (name || 'OUTROS').trim().toUpperCase();
     const categories = await this.getAll();
-    const existing = categories.find((c) => c.name.toUpperCase() === trimmed);
+    const existing = categories.find((c) => c.name.trim().toUpperCase() === trimmed);
 
     if (existing) {
       return existing;
@@ -49,7 +49,7 @@ export class CategoryService {
    * Cria uma nova categoria com order_index no final da lista
    */
   async create(name: string): Promise<Category> {
-    const trimmed = name.trim().toUpperCase();
+    const trimmed = (name || 'OUTROS').trim().toUpperCase();
     const categories = await this.getAll();
 
     const maxOrder = categories.reduce((max, c) => Math.max(max, c.order_index), -1);
@@ -93,11 +93,24 @@ export class CategoryService {
   }
 
   /**
-   * Exclui uma categoria
+   * Exclui uma categoria e migra produtos associados para OUTROS (ON DELETE SET NULL)
    */
   async delete(id: string): Promise<void> {
     const categories = await this.getAll();
     const filtered = categories.filter((c) => c.id !== id);
     await this.storage.set(STORAGE_KEYS.CATEGORIES, filtered);
+
+    // Integridade referencial: desvincula produtos da categoria excluída
+    const products = (await this.storage.get<any[]>(STORAGE_KEYS.PRODUCTS)) || [];
+    let productsUpdated = false;
+    for (const prod of products) {
+      if (prod.category_id === id) {
+        prod.category_id = null;
+        productsUpdated = true;
+      }
+    }
+    if (productsUpdated) {
+      await this.storage.set(STORAGE_KEYS.PRODUCTS, products);
+    }
   }
 }

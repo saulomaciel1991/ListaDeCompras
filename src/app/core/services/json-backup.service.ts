@@ -1,4 +1,5 @@
 import { Injectable } from '@angular/core';
+import { v4 as uuidv4 } from 'uuid';
 import { StorageService, STORAGE_KEYS } from './storage.service';
 import { CategoryService } from './category.service';
 import { ProductService } from './product.service';
@@ -100,7 +101,7 @@ export class JsonBackupService {
   }
 
   /**
-   * Importa um array de itens legados consolidando produtos e categorias
+   * Importa um array de itens legados consolidando produtos e categorias em lote
    */
   private async importLegacyArray(
     items: any[],
@@ -108,10 +109,48 @@ export class JsonBackupService {
   ): Promise<ImportResult> {
     const effectiveListName =
       listName || `Lista Importada (${new Date().toLocaleDateString('pt-BR')})`;
-    const createdList = await this.listService.create(effectiveListName);
 
-    const categoryMap = new Map<string, string>();
-    const productMap = new Map<string, string>();
+    // Carrega dados existentes uma única vez para processamento em batch na memória
+    const [rawCategories, rawProducts, rawLists, rawItems] =
+      await Promise.all([
+        this.storage.get<Category[]>(STORAGE_KEYS.CATEGORIES),
+        this.storage.get<Product[]>(STORAGE_KEYS.PRODUCTS),
+        this.storage.get<ShoppingList[]>(STORAGE_KEYS.LISTS),
+        this.storage.get<ListItem[]>(STORAGE_KEYS.LIST_ITEMS),
+      ]);
+
+    const categoriesList = rawCategories ? [...rawCategories] : [];
+    const productsList = rawProducts ? [...rawProducts] : [];
+    const listsList = rawLists ? [...rawLists] : [];
+    const itemsList = rawItems ? [...rawItems] : [];
+
+    // Índices em memória por nome normalizado
+    const categoryByName = new Map<string, Category>();
+    categoriesList.forEach((c) =>
+      categoryByName.set(c.name.trim().toUpperCase(), c)
+    );
+
+    const productByName = new Map<string, Product>();
+    productsList.forEach((p) =>
+      productByName.set(p.name.trim().toLowerCase(), p)
+    );
+
+    // Cria nova lista
+    const now = new Date().toISOString();
+    const createdList: ShoppingList = {
+      id: uuidv4(),
+      name: effectiveListName.trim(),
+      status: 'active',
+      is_reference_price: listsList.length === 0 ? 1 : 0,
+      completed_at: null,
+      last_accessed_at: now,
+      created_at: now,
+      items_count: 0,
+      total_cart: 0,
+      total_pending: 0,
+      total_estimated: 0,
+    };
+    listsList.push(createdList);
 
     let itemsCreated = 0;
     let productsCreated = 0;
@@ -125,25 +164,42 @@ export class JsonBackupService {
       const catName = (item.categoria || 'OUTROS').trim().toUpperCase();
       const prodName = item.descricao.trim();
 
-      // Categoria
-      let categoryId = categoryMap.get(catName);
-      if (!categoryId) {
-        const cat = await this.categoryService.getOrCreate(catName);
-        categoryId = cat.id;
-        categoryMap.set(catName, categoryId);
+      // Categoria (busca ou cria no mapa em memória)
+      let category = categoryByName.get(catName);
+      if (!category) {
+        const maxOrder = categoriesList.reduce(
+          (max, c) => Math.max(max, c.order_index),
+          -1
+        );
+        category = {
+          id: uuidv4(),
+          name: catName,
+          order_index: maxOrder + 1,
+        };
+        categoriesList.push(category);
+        categoryByName.set(catName, category);
         categoriesCreated++;
       }
 
-      // Produto conceitual (sem marca no catálogo global)
-      let productId = productMap.get(prodName.toLowerCase());
-      if (!productId) {
-        const prod = await this.productService.getOrCreateFastTrack(
-          prodName,
-          categoryId
-        );
-        productId = prod.id;
-        productMap.set(prodName.toLowerCase(), productId);
+      // Produto conceitual (busca ou cria no mapa em memória)
+      const prodKey = prodName.toLowerCase();
+      let product = productByName.get(prodKey);
+      if (!product) {
+        product = {
+          id: uuidv4(),
+          name: prodName,
+          category_id: category.id,
+          unit_primary: 'un',
+          conversion_type: 'MULTIPLY',
+          conversion_factor: 1.0,
+          unit_secondary: 'un',
+          created_at: now,
+        };
+        productsList.push(product);
+        productByName.set(prodKey, product);
         productsCreated++;
+      } else if (!product.category_id && category.id) {
+        product.category_id = category.id;
       }
 
       const quantity = item.qtd && item.qtd > 0 ? Number(item.qtd) : 1;
@@ -153,10 +209,11 @@ export class JsonBackupService {
           ? Math.round((totalPrice / quantity + Number.EPSILON) * 100) / 100
           : 0;
 
-      // Item na lista de compras (onde a marca reside)
-      await this.listItemService.create({
+      // Item na lista de compras
+      itemsList.push({
+        id: uuidv4(),
         list_id: createdList.id,
-        product_id: productId,
+        product_id: product.id,
         brand: '',
         purchase_quantity: quantity,
         unit_primary: 'un',
@@ -167,10 +224,21 @@ export class JsonBackupService {
         price_per_secondary_unit: unitPrice,
         total_price: totalPrice,
         is_checked: item.noCarrinho ? 1 : 0,
+        created_at: now,
       });
 
       itemsCreated++;
     }
+
+    // Persistência em lote única no Storage (zero loops e zero eventos concorrentes)
+    await Promise.all([
+      this.storage.set(STORAGE_KEYS.CATEGORIES, categoriesList),
+      this.storage.set(STORAGE_KEYS.PRODUCTS, productsList),
+      this.storage.set(STORAGE_KEYS.LISTS, listsList),
+      this.storage.set(STORAGE_KEYS.LIST_ITEMS, itemsList),
+    ]);
+
+    this.listItemService.invalidateCache();
 
     return {
       success: true,
@@ -184,62 +252,113 @@ export class JsonBackupService {
   }
 
   /**
-   * Importa um backup completo mesclando de forma idempotente
+   * Importa um backup completo mesclando com deduplicação por nome e remapeamento de IDs
    */
   private async importFullBackup(data: FullBackupData): Promise<ImportResult> {
-    // Categorias
-    if (data.categories && data.categories.length > 0) {
-      const existing =
-        (await this.storage.get<Category[]>(STORAGE_KEYS.CATEGORIES)) || [];
-      const map = new Map(existing.map((c) => [c.id, c]));
+    const [rawCategories, rawProducts, rawLists, rawItems] =
+      await Promise.all([
+        this.storage.get<Category[]>(STORAGE_KEYS.CATEGORIES),
+        this.storage.get<Product[]>(STORAGE_KEYS.PRODUCTS),
+        this.storage.get<ShoppingList[]>(STORAGE_KEYS.LISTS),
+        this.storage.get<ListItem[]>(STORAGE_KEYS.LIST_ITEMS),
+      ]);
+
+    const categoriesList = rawCategories ? [...rawCategories] : [];
+    const productsList = rawProducts ? [...rawProducts] : [];
+    const listsList = rawLists ? [...rawLists] : [];
+    const itemsList = rawItems ? [...rawItems] : [];
+
+    // Mapas para deduplicação canônica por nome normalizado
+    const categoryByName = new Map<string, Category>();
+    categoriesList.forEach((c) =>
+      categoryByName.set(c.name.trim().toUpperCase(), c)
+    );
+
+    const categoryIdRemap = new Map<string, string>(); // oldId -> canonicalId
+    if (data.categories) {
       for (const cat of data.categories) {
-        if (!map.has(cat.id)) {
-          map.set(cat.id, cat);
+        const key = cat.name.trim().toUpperCase();
+        const existing = categoryByName.get(key);
+        if (existing) {
+          categoryIdRemap.set(cat.id, existing.id);
+        } else {
+          categoriesList.push(cat);
+          categoryByName.set(key, cat);
+          categoryIdRemap.set(cat.id, cat.id);
         }
       }
-      await this.storage.set(STORAGE_KEYS.CATEGORIES, Array.from(map.values()));
     }
 
-    // Produtos globais
-    if (data.products && data.products.length > 0) {
-      const existing =
-        (await this.storage.get<Product[]>(STORAGE_KEYS.PRODUCTS)) || [];
-      const map = new Map(existing.map((p) => [p.id, p]));
+    const productByName = new Map<string, Product>();
+    productsList.forEach((p) =>
+      productByName.set(p.name.trim().toLowerCase(), p)
+    );
+
+    const productIdRemap = new Map<string, string>(); // oldId -> canonicalId
+    if (data.products) {
       for (const prod of data.products) {
-        if (!map.has(prod.id)) {
-          map.set(prod.id, prod);
+        const key = prod.name.trim().toLowerCase();
+        const remappedCatId = prod.category_id
+          ? categoryIdRemap.get(prod.category_id) || null
+          : null;
+
+        const existing = productByName.get(key);
+        if (existing) {
+          productIdRemap.set(prod.id, existing.id);
+          if (!existing.category_id && remappedCatId) {
+            existing.category_id = remappedCatId;
+          }
+        } else {
+          const newProd: Product = {
+            ...prod,
+            category_id: remappedCatId,
+          };
+          productsList.push(newProd);
+          productByName.set(key, newProd);
+          productIdRemap.set(prod.id, prod.id);
         }
       }
-      await this.storage.set(STORAGE_KEYS.PRODUCTS, Array.from(map.values()));
     }
 
     // Listas
-    if (data.lists && data.lists.length > 0) {
-      const existing =
-        (await this.storage.get<ShoppingList[]>(STORAGE_KEYS.LISTS)) || [];
-      const map = new Map(existing.map((l) => [l.id, l]));
+    const listIdSet = new Set(listsList.map((l) => l.id));
+    if (data.lists) {
       for (const l of data.lists) {
-        if (!map.has(l.id)) {
-          map.set(l.id, l);
+        if (!listIdSet.has(l.id)) {
+          listsList.push(l);
+          listIdSet.add(l.id);
         }
       }
-      await this.storage.set(STORAGE_KEYS.LISTS, Array.from(map.values()));
     }
 
-    // Itens vinculados (com marca)
-    if (data.list_items && data.list_items.length > 0) {
-      const existing =
-        (await this.storage.get<ListItem[]>(STORAGE_KEYS.LIST_ITEMS)) || [];
-      const map = new Map(existing.map((i) => [i.id, i]));
+    // List Items com remapeamento de produto
+    const itemIdSet = new Set(itemsList.map((i) => i.id));
+    if (data.list_items) {
       for (const item of data.list_items) {
-        if (!map.has(item.id)) {
-          map.set(item.id, item);
+        const canonicalProdId =
+          productIdRemap.get(item.product_id) || item.product_id;
+        const remappedItem: ListItem = {
+          ...item,
+          product_id: canonicalProdId,
+        };
+
+        if (!itemIdSet.has(remappedItem.id)) {
+          itemsList.push(remappedItem);
+          itemIdSet.add(remappedItem.id);
         }
       }
-      await this.storage.set(STORAGE_KEYS.LIST_ITEMS, Array.from(map.values()));
     }
 
-    // Preferências
+    // Gravação única e atômica
+    await Promise.all([
+      this.storage.set(STORAGE_KEYS.CATEGORIES, categoriesList),
+      this.storage.set(STORAGE_KEYS.PRODUCTS, productsList),
+      this.storage.set(STORAGE_KEYS.LISTS, listsList),
+      this.storage.set(STORAGE_KEYS.LIST_ITEMS, itemsList),
+    ]);
+
+    this.listItemService.invalidateCache();
+
     if (data.user_defaults) {
       await this.userDefaultsService.update(data.user_defaults);
     }
