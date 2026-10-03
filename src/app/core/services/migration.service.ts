@@ -7,6 +7,7 @@ import { StorageService, STORAGE_KEYS } from './storage.service';
 import { Category } from '../models/category.model';
 import { Product } from '../models/product.model';
 import { ListItem } from '../models/list-item.model';
+import { ShoppingList } from '../models/list.model';
 
 const MIGRATION_FLAG_KEY = 'legacy_migrated_v1';
 const LEGACY_STORAGE_KEY = 'itens';
@@ -130,15 +131,18 @@ export class MigrationService {
    */
   async cleanupAndDeduplicate(): Promise<void> {
     try {
-      const [rawCategories, rawProducts, rawListItems] = await Promise.all([
+      const [rawCategories, rawProducts, rawListItems, rawLists] = await Promise.all([
         this.storage.get<Category[]>(STORAGE_KEYS.CATEGORIES),
         this.storage.get<Product[]>(STORAGE_KEYS.PRODUCTS),
         this.storage.get<ListItem[]>(STORAGE_KEYS.LIST_ITEMS),
+        this.storage.get<ShoppingList[]>(STORAGE_KEYS.LISTS),
       ]);
 
       const categories = rawCategories || [];
       const products = rawProducts || [];
       const listItems = rawListItems || [];
+      const lists = rawLists || [];
+      const activeListIds = new Set(lists.map((l) => l.id));
 
       if (!categories.length && !products.length) {
         return;
@@ -170,13 +174,28 @@ export class MigrationService {
 
       const validCategoryIds = new Set(uniqueCategories.map((c) => c.id));
 
-      // 2. Higienização e deduplicação de produtos
+      // 2. Higienização e deduplicação de produtos (truncamento de parênteses e conversão UPPER)
       const uniqueProducts: Product[] = [];
       const productByName = new Map<string, Product>();
       const productIdRemap = new Map<string, string>(); // duplicateId -> canonicalId
+      const productChangesReport: string[] = [];
 
       for (const prod of products) {
-        const normName = (prod.name || '').trim().toLowerCase();
+        let cleanName = (prod.name || '').trim();
+        const parenIdx = cleanName.indexOf('(');
+        if (parenIdx !== -1) {
+          const truncated = cleanName.substring(0, parenIdx).trim();
+          if (truncated.length > 0) {
+            cleanName = truncated;
+          }
+        }
+        cleanName = cleanName.toUpperCase();
+
+        if (cleanName !== prod.name) {
+          productsChanged = true;
+          productChangesReport.push(`"${prod.name}" ➔ "${cleanName}"`);
+        }
+
         // Corrige category_id se apontar para categoria duplicada ou inexistente
         let catId = prod.category_id ? (categoryIdRemap.get(prod.category_id) || prod.category_id) : null;
         if (catId && !validCategoryIds.has(catId)) {
@@ -184,13 +203,13 @@ export class MigrationService {
           productsChanged = true;
         }
 
-        if (!productByName.has(normName)) {
+        if (!productByName.has(cleanName)) {
           const canonical = {
             ...prod,
-            name: prod.name.trim(),
+            name: cleanName,
             category_id: catId,
           };
-          productByName.set(normName, canonical);
+          productByName.set(cleanName, canonical);
           uniqueProducts.push(canonical);
           productIdRemap.set(prod.id, canonical.id);
           if (prod.category_id !== catId) {
@@ -198,18 +217,25 @@ export class MigrationService {
           }
         } else {
           // Produto duplicado encontrado!
-          const canonical = productByName.get(normName)!;
+          const canonical = productByName.get(cleanName)!;
           productIdRemap.set(prod.id, canonical.id);
           if (!canonical.category_id && catId) {
             canonical.category_id = catId;
           }
           productsChanged = true;
+          productChangesReport.push(`[DUPLICADO UNIFICADO] "${prod.name}" mesclado com "${canonical.name}"`);
         }
       }
 
-      // 3. Remapeamento de ListItems para produtos canônicos
+      // 3. Remapeamento de ListItems para produtos canônicos e purga de itens órfãos (de listas inexistentes)
       const cleanedItems: ListItem[] = [];
       for (const item of listItems) {
+        // Se a lista pai do item não existe mais, purga o item órfão
+        if (!activeListIds.has(item.list_id)) {
+          itemsChanged = true;
+          continue;
+        }
+
         const canonicalProdId = productIdRemap.get(item.product_id) || item.product_id;
         if (canonicalProdId !== item.product_id) {
           itemsChanged = true;
@@ -234,8 +260,15 @@ export class MigrationService {
         this.listItemService.invalidateCache();
       }
 
+      if (productChangesReport.length > 0) {
+        console.log(
+          `[MigrationService] Higienização de produtos executada (${productChangesReport.length} alterações):`,
+          productChangesReport
+        );
+      }
+
       if (categoriesChanged || productsChanged || itemsChanged) {
-        console.log('[MigrationService] Auto-cura concluída: duplicatas e órfãos higienizados com sucesso.');
+        console.log('[MigrationService] Auto-cura concluída: catálogo normatizado em UPPER, duplicatas e órfãos higienizados com sucesso.');
       }
     } catch (err) {
       console.warn('[MigrationService] Erro na rotina de auto-cura:', err);

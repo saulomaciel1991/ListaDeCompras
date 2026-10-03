@@ -185,7 +185,7 @@ export class ProductsPage implements OnInit, OnDestroy {
       if (this.isEditing && this.currentProductId) {
         await this.productService.update({
           id: this.currentProductId,
-          name: this.formName.trim(),
+          name: this.formName.trim().toUpperCase(),
           category_id: this.formCategoryId,
           unit_primary: this.formUnitPrimary.trim().toLowerCase(),
           conversion_type: this.formConversionType,
@@ -196,7 +196,7 @@ export class ProductsPage implements OnInit, OnDestroy {
         this.mostrarToast('Produto atualizado com sucesso!');
       } else {
         await this.productService.create({
-          name: this.formName.trim(),
+          name: this.formName.trim().toUpperCase(),
           category_id: this.formCategoryId,
           unit_primary: this.formUnitPrimary.trim().toLowerCase(),
           conversion_type: this.formConversionType,
@@ -219,11 +219,11 @@ export class ProductsPage implements OnInit, OnDestroy {
   }
 
   async confirmarExclusao(prod: Product) {
-    const can = await this.productService.canDelete(prod.id);
-    if (!can) {
+    const usage = await this.productService.getActiveUsage(prod.id);
+    if (usage.inUse) {
       const alert = await this.alertController.create({
         header: 'Exclusão Bloqueada',
-        message: `O produto '${prod.name}' já foi utilizado em compras anteriores e não pode ser excluído para preservar seu histórico de preços.`,
+        message: `O produto '${prod.name}' está em uso na(s) lista(s): ${usage.listNames.join(', ')}. Remova-o dessas listas antes de excluí-lo do catálogo.`,
         buttons: ['OK'],
       });
       await alert.present();

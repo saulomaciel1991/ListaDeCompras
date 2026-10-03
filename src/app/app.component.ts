@@ -35,6 +35,8 @@ export class AppComponent implements OnInit {
   async ngOnInit() {
     try {
       await this.storageService.init();
+      (window as any).storage = this.storageService;
+      (window as any).storageService = this.storageService;
       await this.migrationService.checkAndMigrate();
       await this.migrationService.cleanupAndDeduplicate();
     } catch (err) {

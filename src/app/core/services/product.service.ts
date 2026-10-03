@@ -4,6 +4,7 @@ import { StorageService, STORAGE_KEYS } from './storage.service';
 import { Product } from '../models/product.model';
 import { Category } from '../models/category.model';
 import { ListItem } from '../models/list-item.model';
+import { ShoppingList } from '../models/list.model';
 import { UserDefaults } from '../models/user-defaults.model';
 
 @Injectable({
@@ -64,11 +65,11 @@ export class ProductService {
     categoryId: string | null = null,
     defaults?: UserDefaults
   ): Promise<Product> {
-    const cleanName = name.trim();
+    const cleanName = name.trim().toUpperCase();
     const products = await this.getRawProducts();
 
     const existing = products.find(
-      (p) => p.name.toLowerCase() === cleanName.toLowerCase()
+      (p) => p.name.trim().toUpperCase() === cleanName
     );
 
     if (existing) {
@@ -94,7 +95,7 @@ export class ProductService {
    */
   async create(product: Omit<Product, 'id' | 'created_at'>): Promise<Product> {
     const products = await this.getRawProducts();
-    const cleanName = product.name.trim();
+    const cleanName = product.name.trim().toUpperCase();
 
     const newProduct: Product = {
       ...product,
@@ -120,7 +121,7 @@ export class ProductService {
     if (index !== -1) {
       products[index] = {
         ...product,
-        name: product.name.trim(),
+        name: product.name.trim().toUpperCase(),
         conversion_factor: product.conversion_factor > 0 ? product.conversion_factor : 1.0,
       };
       await this.storage.set(STORAGE_KEYS.PRODUCTS, products);
@@ -128,27 +129,62 @@ export class ProductService {
   }
 
   /**
-   * Checa se o produto pode ser excluído (se não está em uso em listas)
+   * Checa o uso do produto apenas em listas de compras que realmente existem
    */
-  async canDelete(id: string): Promise<boolean> {
-    const listItems = (await this.storage.get<ListItem[]>(STORAGE_KEYS.LIST_ITEMS)) || [];
-    return !listItems.some((item) => item.product_id === id);
+  async getActiveUsage(id: string): Promise<{ inUse: boolean; listNames: string[] }> {
+    const [lists, listItems] = await Promise.all([
+      this.storage.get<ShoppingList[]>(STORAGE_KEYS.LISTS),
+      this.storage.get<ListItem[]>(STORAGE_KEYS.LIST_ITEMS),
+    ]);
+
+    const activeListMap = new Map<string, string>();
+    (lists || []).forEach((l) => activeListMap.set(l.id, l.name));
+
+    const listNamesInUse = new Set<string>();
+    for (const item of listItems || []) {
+      if (item.product_id === id && activeListMap.has(item.list_id)) {
+        listNamesInUse.add(activeListMap.get(item.list_id)!);
+      }
+    }
+
+    return {
+      inUse: listNamesInUse.size > 0,
+      listNames: Array.from(listNamesInUse),
+    };
   }
 
   /**
-   * Exclui um produto (com verificação de integridade referencial)
+   * Checa se o produto pode ser excluído (se não está em uso em listas ativas)
+   */
+  async canDelete(id: string): Promise<boolean> {
+    const usage = await this.getActiveUsage(id);
+    return !usage.inUse;
+  }
+
+  /**
+   * Exclui um produto (com verificação de integridade referencial) e purga itens órfãos residuais
    */
   async delete(id: string): Promise<void> {
-    const can = await this.canDelete(id);
-    if (!can) {
+    const usage = await this.getActiveUsage(id);
+    if (usage.inUse) {
       throw new Error(
-        'Este produto não pode ser excluído pois já foi utilizado em listas de compras anteriores.'
+        `Este produto não pode ser excluído pois está em uso nas seguintes listas: ${usage.listNames.join(', ')}.`
       );
     }
 
-    const products = await this.getRawProducts();
+    const [products, rawListItems] = await Promise.all([
+      this.getRawProducts(),
+      this.storage.get<ListItem[]>(STORAGE_KEYS.LIST_ITEMS),
+    ]);
+
     const filtered = products.filter((p) => p.id !== id);
-    await this.storage.set(STORAGE_KEYS.PRODUCTS, filtered);
+    // Purga eventuais registros órfãos de listas que já haviam sido deletadas
+    const cleanedListItems = (rawListItems || []).filter((i) => i.product_id !== id);
+
+    await Promise.all([
+      this.storage.set(STORAGE_KEYS.PRODUCTS, filtered),
+      this.storage.set(STORAGE_KEYS.LIST_ITEMS, cleanedListItems),
+    ]);
   }
 
   private async getRawProducts(): Promise<Product[]> {
