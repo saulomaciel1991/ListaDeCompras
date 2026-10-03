@@ -95,4 +95,11 @@ export class StorageService {
     const store = await this.init();
     return (await store.keys()) || [];
   }
+
+  /**
+   * Notifica manualmente os ouvintes sobre mudanças nas tabelas
+   */
+  notifyChange(key: string = '*'): void {
+    this._dataChanged$.next(key);
+  }
 }

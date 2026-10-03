@@ -12,6 +12,7 @@ import {
 import { StorageService } from './core/services/storage.service';
 import { MigrationService } from './core/services/migration.service';
 import { VersionCheckService } from './core/services/version-check.service';
+import { FileIntentService } from './core/services/file-intent.service';
 
 @Component({
   selector: 'app-root',
@@ -24,7 +25,8 @@ export class AppComponent implements OnInit {
   constructor(
     private storageService: StorageService,
     private migrationService: MigrationService,
-    private versionCheckService: VersionCheckService
+    private versionCheckService: VersionCheckService,
+    private fileIntentService: FileIntentService
   ) {
     addIcons({
       cartOutline,
@@ -42,6 +44,7 @@ export class AppComponent implements OnInit {
       await this.migrationService.checkAndMigrate();
       await this.migrationService.cleanupAndDeduplicate();
       this.versionCheckService.checkVersion();
+      this.fileIntentService.init();
     } catch (err) {
       console.warn('[AppComponent] Inicialização do storage ou migração:', err);
     }

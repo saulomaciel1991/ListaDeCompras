@@ -7,6 +7,7 @@ export interface AppVersionConfig {
   latest_version_code: number;
   latest_version_name: string;
   force_update: boolean;
+  expiration_date?: string; // Permite prorrogar remotamente a data de expiração se necessário
   title?: string;
   message?: string;
   store_url?: string;
@@ -20,12 +21,63 @@ export class VersionCheckService {
   readonly CURRENT_VERSION_CODE = 1;
   readonly CURRENT_VERSION_NAME = '1.0.0';
 
+  // Data limite máxima de validade desta versão Beta (Time-Bomb offline)
+  // Após essa data, o app trava mesmo em modo avião / 100% offline
+  readonly BETA_EXPIRATION_DATE = new Date('2026-12-31T23:59:59');
+
+  readonly DEFAULT_STORE_URL =
+    'https://play.google.com/store/apps/details?id=br.com.ionic.listadecompras';
+
   constructor(private alertController: AlertController) {}
+
+  /**
+   * Executa a verificação completa:
+   * 1. Time-Bomb local offline (trava imediata se a data já expirou)
+   * 2. Kill Switch remoto online (permite antecipar bloqueio ou exibir novidades)
+   */
+  async checkVersion(remoteUrl?: string): Promise<void> {
+    // 1. Verificação Imediata Local: Time-Bomb (funciona mesmo 100% offline)
+    const isExpiredLocally = await this.checkLocalTimeBomb();
+    if (isExpiredLocally) {
+      return; // Já bloqueou pelo time-bomb, não avança para requisições de rede
+    }
+
+    // 2. Verificação Remota: Kill Switch sob demanda (quando online)
+    await this.checkRemoteVersion(remoteUrl);
+  }
+
+  /**
+   * Checagem de Time-Bomb local baseada no calendário do dispositivo (funciona offline)
+   */
+  async checkLocalTimeBomb(): Promise<boolean> {
+    const now = new Date();
+    if (now > this.BETA_EXPIRATION_DATE) {
+      const dataFormatada = this.BETA_EXPIRATION_DATE.toLocaleDateString('pt-BR');
+      const alert = await this.alertController.create({
+        header: 'Período de Testes Encerrado',
+        subHeader: `Versão ${this.CURRENT_VERSION_NAME} (Beta)`,
+        message: `A validade desta versão preliminar de testes expirou em ${dataFormatada}. Por favor, atualize ou baixe a versão oficial na Google Play Store para continuar utilizando seus dados com segurança.`,
+        backdropDismiss: false,
+        buttons: [
+          {
+            text: 'Ir para a Play Store',
+            handler: () => {
+              window.open(this.DEFAULT_STORE_URL, '_system');
+              return false; // Mantém o alerta na tela, impedindo o uso da versão expirada
+            },
+          },
+        ],
+      });
+      await alert.present();
+      return true;
+    }
+    return false;
+  }
 
   /**
    * Consulta a configuração de versão remota de forma tolerante a falhas (respeitando Local-First)
    */
-  async checkVersion(remoteUrl?: string): Promise<void> {
+  async checkRemoteVersion(remoteUrl?: string): Promise<void> {
     const url = remoteUrl || (environment as any).versionCheckUrl;
     if (!url) {
       return;
@@ -54,8 +106,7 @@ export class VersionCheckService {
   }
 
   private async handleVersionConfig(config: AppVersionConfig): Promise<void> {
-    const storeUrl =
-      config.store_url || 'https://play.google.com/store/apps/details?id=br.com.ionic.listadecompras';
+    const storeUrl = config.store_url || this.DEFAULT_STORE_URL;
 
     // 1. Atualização Forçada (Kill Switch / Versão descontinuada para Freemium)
     if (config.force_update && this.CURRENT_VERSION_CODE < config.min_version_code) {
