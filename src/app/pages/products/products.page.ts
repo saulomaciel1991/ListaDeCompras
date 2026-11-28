@@ -16,6 +16,10 @@ import {
   filterOutline,
   closeOutline,
   swapHorizontalOutline,
+  checkboxOutline,
+  checkmarkCircleOutline,
+  checkmarkDoneOutline,
+  pricetagOutline,
 } from 'ionicons/icons';
 import { Subscription } from 'rxjs';
 import { ProductService } from '../../core/services/product.service';
@@ -39,7 +43,12 @@ export class ProductsPage implements OnInit, OnDestroy {
   searchTerm = '';
   selectedCategoryId = '';
   isLoading = false;
+  validCategoryIds = new Set<string>();
   private sub = new Subscription();
+
+  // Controle de Seleção Múltipla
+  isSelectionMode = false;
+  selectedProductIds = new Set<string>();
 
   // Controle de Modal / Formulário de Produto
   isModalOpen = false;
@@ -70,6 +79,10 @@ export class ProductsPage implements OnInit, OnDestroy {
       filterOutline,
       closeOutline,
       swapHorizontalOutline,
+      checkboxOutline,
+      checkmarkCircleOutline,
+      checkmarkDoneOutline,
+      pricetagOutline,
     });
   }
 
@@ -108,6 +121,7 @@ export class ProductsPage implements OnInit, OnDestroy {
       ]);
       this.products = prods;
       this.categories = cats;
+      this.validCategoryIds = new Set(cats.map((c) => c.id));
       this.aplicarFiltro();
     } catch (error) {
       console.error('Erro ao carregar catálogo de produtos:', error);
@@ -122,8 +136,12 @@ export class ProductsPage implements OnInit, OnDestroy {
     const term = this.searchTerm.trim().toLowerCase();
     this.filteredProducts = this.products.filter((p) => {
       const matchesName = p.name.toLowerCase().includes(term);
-      const matchesCategory =
-        !this.selectedCategoryId || p.category_id === this.selectedCategoryId;
+      let matchesCategory = true;
+      if (this.selectedCategoryId === '__UNCATEGORIZED__') {
+        matchesCategory = !p.category_id || !this.validCategoryIds.has(p.category_id);
+      } else if (this.selectedCategoryId) {
+        matchesCategory = p.category_id === this.selectedCategoryId;
+      }
       return matchesName && matchesCategory;
     });
     this.cdr.detectChanges();
@@ -137,6 +155,108 @@ export class ProductsPage implements OnInit, OnDestroy {
   onCategoryChange(event: any) {
     this.selectedCategoryId = event.detail.value || '';
     this.aplicarFiltro();
+  }
+
+  // --- Métodos de Seleção Múltipla ---
+
+  entrarModoSelecao() {
+    this.isSelectionMode = true;
+    this.selectedProductIds.clear();
+    this.cdr.detectChanges();
+  }
+
+  sairModoSelecao() {
+    this.isSelectionMode = false;
+    this.selectedProductIds.clear();
+    this.cdr.detectChanges();
+  }
+
+  toggleSelectProduct(productId: string, event: any) {
+    if (event.detail.checked) {
+      this.selectedProductIds.add(productId);
+    } else {
+      this.selectedProductIds.delete(productId);
+    }
+    this.cdr.detectChanges();
+  }
+
+  toggleSelectProductId(productId: string) {
+    if (this.selectedProductIds.has(productId)) {
+      this.selectedProductIds.delete(productId);
+    } else {
+      this.selectedProductIds.add(productId);
+    }
+    this.cdr.detectChanges();
+  }
+
+  get isAllSelected(): boolean {
+    if (this.filteredProducts.length === 0) return false;
+    return this.filteredProducts.every((p) => this.selectedProductIds.has(p.id));
+  }
+
+  alternarSelecionarTodos() {
+    if (this.isAllSelected) {
+      this.filteredProducts.forEach((p) => this.selectedProductIds.delete(p.id));
+    } else {
+      this.filteredProducts.forEach((p) => this.selectedProductIds.add(p.id));
+    }
+    this.cdr.detectChanges();
+  }
+
+  async abrirModalAtribuirCategoria() {
+    if (this.selectedProductIds.size === 0) {
+      this.mostrarToast('Selecione pelo menos um produto.');
+      return;
+    }
+
+    const inputs = this.categories.map((cat, idx) => ({
+      name: 'category',
+      type: 'radio' as const,
+      label: cat.name,
+      value: cat.id,
+      checked: idx === 0,
+    }));
+
+    const alert = await this.alertController.create({
+      header: 'Atribuir Categoria',
+      subHeader: `Aplicar a ${this.selectedProductIds.size} produto(s) selecionado(s):`,
+      inputs: inputs,
+      buttons: [
+        {
+          text: 'Cancelar',
+          role: 'cancel',
+        },
+        {
+          text: 'Atribuir',
+          handler: (categoryId) => {
+            if (categoryId) {
+              this.ngZone.run(async () => {
+                await this.atribuirCategoriaEmLote(categoryId);
+              });
+            }
+          },
+        },
+      ],
+    });
+
+    await alert.present();
+  }
+
+  async atribuirCategoriaEmLote(categoryId: string) {
+    try {
+      const ids = Array.from(this.selectedProductIds);
+      await this.productService.updateCategoryBatch(ids, categoryId);
+
+      const cat = this.categories.find((c) => c.id === categoryId);
+      const catName = cat ? cat.name : 'nova categoria';
+      this.mostrarToast(`Categoria "${catName}" atribuída a ${ids.length} produto(s)!`);
+
+      this.sairModoSelecao();
+      await this.carregarDados();
+    } catch (err) {
+      console.error('Erro ao atribuir categoria em lote:', err);
+      this.mostrarToast('Erro ao atualizar categoria dos produtos.');
+    }
   }
 
   abrirNovoProduto() {

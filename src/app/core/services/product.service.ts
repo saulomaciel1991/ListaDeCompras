@@ -129,6 +129,30 @@ export class ProductService {
   }
 
   /**
+   * Atribui uma categoria em lote para múltiplos produtos
+   */
+  async updateCategoryBatch(productIds: string[], categoryId: string | null): Promise<void> {
+    const products = await this.getRawProducts();
+    const idSet = new Set(productIds);
+    let changed = false;
+
+    const updated = products.map((p) => {
+      if (idSet.has(p.id)) {
+        changed = true;
+        return {
+          ...p,
+          category_id: categoryId,
+        };
+      }
+      return p;
+    });
+
+    if (changed) {
+      await this.storage.set(STORAGE_KEYS.PRODUCTS, updated);
+    }
+  }
+
+  /**
    * Checa o uso do produto apenas em listas de compras que realmente existem
    */
   async getActiveUsage(id: string): Promise<{ inUse: boolean; listNames: string[] }> {

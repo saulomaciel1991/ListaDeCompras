@@ -1,9 +1,29 @@
 <ion-header [translucent]="true">
   <ion-toolbar color="primary">
     <ion-buttons slot="start">
-      <ion-menu-button></ion-menu-button>
+      <ion-menu-button *ngIf="!isSelectionMode"></ion-menu-button>
+      <ion-button *ngIf="isSelectionMode" (click)="sairModoSelecao()" title="Cancelar seleção">
+        <ion-icon name="close-outline" slot="icon-only"></ion-icon>
+      </ion-button>
     </ion-buttons>
-    <ion-title>Catálogo de Produtos</ion-title>
+
+    <ion-title *ngIf="!isSelectionMode">Catálogo de Produtos</ion-title>
+    <ion-title *ngIf="isSelectionMode">{{ selectedProductIds.size }} selecionado(s)</ion-title>
+
+    <ion-buttons slot="end">
+      <!-- Botão para ativar modo de seleção múltipla -->
+      <ion-button *ngIf="!isSelectionMode" (click)="entrarModoSelecao()" title="Selecionar vários">
+        <ion-icon name="checkbox-outline" slot="icon-only"></ion-icon>
+      </ion-button>
+
+      <!-- Ações do modo de seleção múltipla -->
+      <ion-button *ngIf="isSelectionMode" (click)="alternarSelecionarTodos()" title="Alternar todos">
+        <ion-icon [name]="isAllSelected ? 'checkmark-done-outline' : 'checkmark-circle-outline'" slot="icon-only"></ion-icon>
+      </ion-button>
+      <ion-button *ngIf="isSelectionMode" [disabled]="selectedProductIds.size === 0" (click)="abrirModalAtribuirCategoria()" title="Atribuir Categoria">
+        <ion-icon name="pricetag-outline" slot="icon-only"></ion-icon>
+      </ion-button>
+    </ion-buttons>
   </ion-toolbar>
 
   <ion-toolbar color="light">
@@ -24,6 +44,7 @@
         (ionChange)="onCategoryChange($event)"
         interface="popover">
         <ion-select-option value="">Todas as categorias</ion-select-option>
+        <ion-select-option value="__UNCATEGORIZED__">⚠️ Não categorizados</ion-select-option>
         <ion-select-option *ngFor="let cat of categories" [value]="cat.id">
           {{ cat.name }}
         </ion-select-option>
@@ -34,9 +55,21 @@
 
 <ion-content [fullscreen]="true">
   <ion-list *ngIf="filteredProducts.length > 0">
-    <ion-item *ngFor="let prod of filteredProducts" class="product-item">
-      <ion-icon name="cube-outline" slot="start" color="primary"></ion-icon>
-      <ion-label>
+    <ion-item
+      *ngFor="let prod of filteredProducts"
+      class="product-item"
+      [class.item-selected]="selectedProductIds.has(prod.id)">
+      <!-- Checkbox para seleção em lote -->
+      <ion-checkbox
+        *ngIf="isSelectionMode"
+        slot="start"
+        [checked]="selectedProductIds.has(prod.id)"
+        (ionChange)="toggleSelectProduct(prod.id, $event)">
+      </ion-checkbox>
+
+      <ion-icon *ngIf="!isSelectionMode" name="cube-outline" slot="start" color="primary"></ion-icon>
+
+      <ion-label (click)="isSelectionMode ? toggleSelectProductId(prod.id) : null" [style.cursor]="isSelectionMode ? 'pointer' : 'default'">
         <h2>{{ prod.name }}</h2>
         <p class="category-badge">
           <ion-badge color="light">{{ prod.category_name || 'OUTROS' }}</ion-badge>
@@ -51,7 +84,8 @@
         </p>
       </ion-label>
 
-      <ion-buttons slot="end">
+      <!-- Botões de ação única (ocultos em modo de seleção múltipla) -->
+      <ion-buttons slot="end" *ngIf="!isSelectionMode">
         <ion-button fill="clear" color="primary" (click)="editarProduto(prod)">
           <ion-icon name="create-outline" slot="icon-only"></ion-icon>
         </ion-button>
@@ -70,8 +104,8 @@
     <p *ngIf="!searchTerm && !selectedCategoryId">Cadastre produtos globais com suas unidades de conversão padrão.</p>
   </div>
 
-  <!-- FAB para Adicionar -->
-  <ion-fab slot="fixed" vertical="bottom" horizontal="end">
+  <!-- FAB para Adicionar (apenas fora do modo de seleção) -->
+  <ion-fab slot="fixed" vertical="bottom" horizontal="end" *ngIf="!isSelectionMode">
     <ion-fab-button (click)="abrirNovoProduto()" color="secondary">
       <ion-icon name="add"></ion-icon>
     </ion-fab-button>
@@ -181,3 +215,13 @@
     </ng-template>
   </ion-modal>
 </ion-content>
+
+<!-- Rodapé de Ação em Lote no Modo de Seleção -->
+<ion-footer *ngIf="isSelectionMode && selectedProductIds.size > 0">
+  <ion-toolbar color="primary">
+    <ion-button expand="full" fill="clear" color="light" (click)="abrirModalAtribuirCategoria()">
+      <ion-icon name="pricetag-outline" slot="start"></ion-icon>
+      Atribuir Categoria a {{ selectedProductIds.size }} produto(s)
+    </ion-button>
+  </ion-toolbar>
+</ion-footer>
