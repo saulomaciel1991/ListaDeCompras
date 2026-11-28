@@ -291,3 +291,68 @@
   font-size: 0.78rem;
   letter-spacing: 0.5px;
 }
+
+.source-list-select-item {
+  --min-height: 48px;
+  font-size: 0.9rem;
+}
+
+.compare-action-toolbar {
+  --min-height: 38px;
+  --padding-top: 0;
+  --padding-bottom: 0;
+
+  .compare-select-all-row {
+    display: flex;
+    align-items: center;
+    padding: 6px 16px;
+    gap: 12px;
+
+    .compare-counter {
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--ion-color-step-700);
+    }
+  }
+}
+
+.compare-item {
+  --padding-start: 16px;
+  --inner-padding-end: 12px;
+  border-bottom: 1px solid var(--ion-color-step-150);
+  transition: background-color 0.2s ease;
+
+  &.item-selected {
+    --background: rgba(var(--ion-color-primary-rgb, 56, 128, 255), 0.08);
+  }
+
+  ion-checkbox {
+    margin-inline-end: 12px;
+  }
+
+  h2 {
+    font-weight: 600;
+    font-size: 1rem;
+    margin-bottom: 2px;
+  }
+
+  .category-badge {
+    margin: 2px 0;
+    font-size: 0.75rem;
+
+    ion-badge {
+      font-size: 0.72rem;
+      font-weight: 500;
+    }
+
+    .brand-text {
+      color: var(--ion-color-step-600);
+      font-style: italic;
+    }
+  }
+
+  .meta-text {
+    font-size: 0.8rem;
+    color: var(--ion-color-step-600);
+  }
+}

@@ -29,6 +29,10 @@ import {
   refreshOutline,
   searchOutline,
   filterOutline,
+  gitCompareOutline,
+  downloadOutline,
+  checkmarkDoneOutline,
+  checkboxOutline,
 } from 'ionicons/icons';
 import { ListService } from '../../../core/services/list.service';
 import { ListItemService } from '../../../core/services/list-item.service';
@@ -89,6 +93,14 @@ export class ListDetailPage implements OnInit, OnDestroy {
   editingItemId: string | null = null;
   viewMode: 'basic' | 'complete' = 'basic';
 
+  // Controle do Modal de Comparação e Importação
+  isCompareModalOpen = false;
+  compareSourceListId = '';
+  availableSourceLists: ShoppingList[] = [];
+  compareMissingItems: ListItem[] = [];
+  selectedCompareItemIds = new Set<string>();
+  isComparing = false;
+
   // Catálogo para Autocomplete
   catalogProducts: Product[] = [];
   filteredCatalog: Product[] = [];
@@ -146,6 +158,10 @@ export class ListDetailPage implements OnInit, OnDestroy {
       refreshOutline,
       searchOutline,
       filterOutline,
+      gitCompareOutline,
+      downloadOutline,
+      checkmarkDoneOutline,
+      checkboxOutline,
     });
   }
 
@@ -801,6 +817,135 @@ export class ListDetailPage implements OnInit, OnDestroy {
 
   voltarParaListas() {
     this.router.navigate(['/lists']);
+  }
+
+  // --- Métodos de Comparação e Importação de Listas ---
+
+  async abrirModalComparar() {
+    this.isCompareModalOpen = true;
+    this.compareSourceListId = '';
+    this.compareMissingItems = [];
+    this.selectedCompareItemIds.clear();
+
+    const allLists = await this.listService.getAll();
+    this.availableSourceLists = allLists.filter((l) => l.id !== this.listId);
+
+    // Pré-seleciona a lista de referência (se houver e não for a atual)
+    const refList = this.availableSourceLists.find((l) => l.is_reference_price === 1);
+    if (refList) {
+      this.compareSourceListId = refList.id;
+      await this.executarComparacao();
+    }
+    this.cdr.detectChanges();
+  }
+
+  fecharModalComparar() {
+    this.isCompareModalOpen = false;
+    this.compareSourceListId = '';
+    this.compareMissingItems = [];
+    this.selectedCompareItemIds.clear();
+    this.cdr.detectChanges();
+  }
+
+  async aoMudarListaOrigemComparacao(event: any) {
+    this.compareSourceListId = event.detail.value || '';
+    await this.executarComparacao();
+  }
+
+  async executarComparacao() {
+    if (!this.compareSourceListId) {
+      this.compareMissingItems = [];
+      this.selectedCompareItemIds.clear();
+      return;
+    }
+
+    this.isComparing = true;
+    this.cdr.detectChanges();
+
+    try {
+      const missing = await this.listItemService.getMissingItemsBetweenLists(
+        this.compareSourceListId,
+        this.listId
+      );
+      this.compareMissingItems = missing;
+      // Por padrão, já marca todos os itens ausentes para conveniência
+      this.selectedCompareItemIds = new Set(missing.map((m) => m.id));
+    } catch (err) {
+      console.error('Erro ao comparar listas:', err);
+      this.mostrarToast('Erro ao comparar listas.');
+    } finally {
+      this.isComparing = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  get isAllCompareSelected(): boolean {
+    if (this.compareMissingItems.length === 0) return false;
+    return this.compareMissingItems.every((m) => this.selectedCompareItemIds.has(m.id));
+  }
+
+  alternarSelecionarTodosComparacao(event: any) {
+    if (event.detail.checked) {
+      this.compareMissingItems.forEach((m) => this.selectedCompareItemIds.add(m.id));
+    } else {
+      this.selectedCompareItemIds.clear();
+    }
+    this.cdr.detectChanges();
+  }
+
+  toggleCompareItemSelection(itemId: string, event: any) {
+    if (event.detail.checked) {
+      this.selectedCompareItemIds.add(itemId);
+    } else {
+      this.selectedCompareItemIds.delete(itemId);
+    }
+    this.cdr.detectChanges();
+  }
+
+  toggleCompareItemId(itemId: string) {
+    if (this.selectedCompareItemIds.has(itemId)) {
+      this.selectedCompareItemIds.delete(itemId);
+    } else {
+      this.selectedCompareItemIds.add(itemId);
+    }
+    this.cdr.detectChanges();
+  }
+
+  async importarItensSelecionados() {
+    if (this.selectedCompareItemIds.size === 0) {
+      this.mostrarToast('Selecione ao menos um item para importar.');
+      return;
+    }
+
+    const itemsToImport = this.compareMissingItems.filter((i) =>
+      this.selectedCompareItemIds.has(i.id)
+    );
+
+    try {
+      const batchToCreate = itemsToImport.map((i) => ({
+        list_id: this.listId,
+        product_id: i.product_id,
+        brand: i.brand || '',
+        purchase_quantity: i.purchase_quantity > 0 ? i.purchase_quantity : 1,
+        unit_primary: i.unit_primary || 'un',
+        conversion_type: i.conversion_type || 'MULTIPLY',
+        conversion_factor: i.conversion_factor > 0 ? i.conversion_factor : 1.0,
+        unit_secondary: i.unit_secondary || 'un',
+        unit_price_primary: i.unit_price_primary || 0,
+        price_per_secondary_unit: i.price_per_secondary_unit || 0,
+        total_price: i.total_price || 0,
+        is_checked: 0,
+      }));
+
+      await this.listItemService.createBatch(batchToCreate);
+
+      this.mostrarToast(`${batchToCreate.length} item(ns) importado(s) com sucesso!`);
+      this.fecharModalComparar();
+      await this.carregarDados();
+    } catch (err) {
+      console.error('Erro ao importar itens:', err);
+      this.mostrarToast('Erro ao importar itens selecionados.');
+    }
   }
 
   private async mostrarToast(mensagem: string) {

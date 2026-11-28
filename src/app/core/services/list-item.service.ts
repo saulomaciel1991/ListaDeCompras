@@ -147,6 +147,55 @@ export class ListItemService {
   }
 
   /**
+   * Adiciona múltiplos itens a uma lista de forma atômica
+   */
+  async createBatch(items: Omit<ListItem, 'id' | 'created_at'>[]): Promise<ListItem[]> {
+    const rawItems = await this.getRawItems();
+    const created: ListItem[] = [];
+
+    for (const item of items) {
+      const newItem: ListItem = {
+        ...item,
+        id: uuidv4(),
+        brand: (item.brand || '').trim(),
+        created_at: new Date().toISOString(),
+      };
+      created.push(newItem);
+      rawItems.push(newItem);
+    }
+
+    this._itemsCache = rawItems;
+    await this.storage.set(STORAGE_KEYS.LIST_ITEMS, rawItems);
+    return created;
+  }
+
+  /**
+   * Identifica itens presentes na lista de origem que estão ausentes na lista de destino
+   * Compara tanto por ID do produto quanto pelo nome canônico do produto
+   */
+  async getMissingItemsBetweenLists(
+    sourceListId: string,
+    targetListId: string
+  ): Promise<ListItem[]> {
+    const [sourceItems, targetItems] = await Promise.all([
+      this.getByListId(sourceListId),
+      this.getByListId(targetListId),
+    ]);
+
+    const targetProductIds = new Set(targetItems.map((i) => i.product_id));
+    const targetProductNames = new Set(
+      targetItems.map((i) => (i.product_name || '').trim().toUpperCase())
+    );
+
+    return sourceItems.filter((item) => {
+      const hasId = targetProductIds.has(item.product_id);
+      const cleanName = (item.product_name || '').trim().toUpperCase();
+      const hasName = cleanName.length > 0 && targetProductNames.has(cleanName);
+      return !hasId && !hasName;
+    });
+  }
+
+  /**
    * Atualiza dados de um item
    */
   async update(item: ListItem): Promise<void> {

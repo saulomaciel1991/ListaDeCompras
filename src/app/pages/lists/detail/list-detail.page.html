@@ -5,6 +5,9 @@
     </ion-buttons>
     <ion-title (click)="renomearLista()" style="cursor: pointer;" title="Toque para renomear a lista">{{ shoppingList?.name || 'Lista de Compras' }}</ion-title>
     <ion-buttons slot="end">
+      <ion-button (click)="abrirModalComparar()" title="Comparar e importar de outra lista">
+        <ion-icon name="git-compare-outline" slot="icon-only"></ion-icon>
+      </ion-button>
       <ion-button (click)="renomearLista()" title="Renomear lista">
         <ion-icon name="create-outline" slot="icon-only"></ion-icon>
       </ion-button>
@@ -421,3 +424,113 @@
     </div>
   </div>
 </ion-footer>
+
+<!-- Modal de Comparar e Importar de Outra Lista -->
+<ion-modal [isOpen]="isCompareModalOpen" (didDismiss)="fecharModalComparar()">
+  <ng-template>
+    <ion-header>
+      <ion-toolbar color="primary">
+        <ion-title>Comparar & Importar</ion-title>
+        <ion-buttons slot="end">
+          <ion-button (click)="fecharModalComparar()">
+            <ion-icon name="close-outline" slot="icon-only"></ion-icon>
+          </ion-button>
+        </ion-buttons>
+      </ion-toolbar>
+
+      <!-- Seletor da Lista de Origem para Comparação -->
+      <ion-toolbar color="light">
+        <ion-item lines="none" class="source-list-select-item">
+          <ion-icon name="git-compare-outline" slot="start" color="primary"></ion-icon>
+          <ion-select
+            label="Comparar com:"
+            labelPlacement="stacked"
+            placeholder="Selecione uma lista de origem"
+            [(ngModel)]="compareSourceListId"
+            (ionChange)="aoMudarListaOrigemComparacao($event)"
+            interface="popover">
+            <ion-select-option *ngFor="let l of availableSourceLists" [value]="l.id">
+              {{ l.name }} ({{ l.items_count || 0 }} itens)
+            </ion-select-option>
+          </ion-select>
+        </ion-item>
+      </ion-toolbar>
+
+      <!-- Barra de Seleção / Contagem quando há itens ausentes -->
+      <ion-toolbar color="light" *ngIf="compareMissingItems.length > 0" class="compare-action-toolbar">
+        <div class="compare-select-all-row">
+          <ion-checkbox
+            [checked]="isAllCompareSelected"
+            (ionChange)="alternarSelecionarTodosComparacao($event)">
+          </ion-checkbox>
+          <span class="compare-counter">
+            {{ selectedCompareItemIds.size }} de {{ compareMissingItems.length }} selecionado(s)
+          </span>
+        </div>
+      </ion-toolbar>
+    </ion-header>
+
+    <ion-content class="compare-modal-content">
+      <!-- Estado: Nenhuma lista selecionada -->
+      <div class="empty-state ion-padding ion-text-center" *ngIf="!compareSourceListId">
+        <ion-icon name="git-compare-outline" class="empty-icon"></ion-icon>
+        <h3>Selecione uma lista</h3>
+        <p>Escolha uma lista acima para descobrir quais itens dela ainda não estão em "{{ shoppingList?.name }}".</p>
+      </div>
+
+      <!-- Estado: Carregando -->
+      <div class="ion-padding ion-text-center" *ngIf="isComparing">
+        <ion-spinner name="crescent" color="primary"></ion-spinner>
+        <p>Comparando listas...</p>
+      </div>
+
+      <!-- Estado: Nenhum item ausente -->
+      <div class="empty-state ion-padding ion-text-center" *ngIf="compareSourceListId && !isComparing && compareMissingItems.length === 0">
+        <ion-icon name="checkmark-circle-outline" class="empty-icon" color="success"></ion-icon>
+        <h3>Tudo em dia!</h3>
+        <p>Todos os itens da lista selecionada já estão presentes nesta lista.</p>
+      </div>
+
+      <!-- Lista de Itens Ausentes -->
+      <ion-list *ngIf="compareSourceListId && !isComparing && compareMissingItems.length > 0">
+        <ion-item
+          *ngFor="let item of compareMissingItems"
+          class="compare-item"
+          [class.item-selected]="selectedCompareItemIds.has(item.id)">
+          <ion-checkbox
+            slot="start"
+            [checked]="selectedCompareItemIds.has(item.id)"
+            (ionChange)="toggleCompareItemSelection(item.id, $event)">
+          </ion-checkbox>
+          <ion-label (click)="toggleCompareItemId(item.id)" style="cursor: pointer;">
+            <h2>{{ item.product_name }}</h2>
+            <p class="category-badge">
+              <ion-badge color="light">{{ item.category_name || 'OUTROS' }}</ion-badge>
+              <span *ngIf="item.brand" class="brand-text"> • {{ item.brand }}</span>
+            </p>
+            <p class="meta-text">
+              Qtd: <strong>{{ item.purchase_quantity }} {{ item.unit_primary }}</strong>
+              <span *ngIf="item.unit_price_primary > 0"> • {{ currencyFormatter.format(item.unit_price_primary) }}/{{ item.unit_primary }}</span>
+              <span *ngIf="item.total_price > 0"> (Total: {{ currencyFormatter.format(item.total_price) }})</span>
+            </p>
+          </ion-label>
+        </ion-item>
+      </ion-list>
+    </ion-content>
+
+    <!-- Rodapé de Ação: Importar Itens -->
+    <ion-footer *ngIf="compareSourceListId && !isComparing && compareMissingItems.length > 0">
+      <ion-toolbar color="primary">
+        <ion-button
+          expand="full"
+          fill="clear"
+          color="light"
+          [disabled]="selectedCompareItemIds.size === 0"
+          (click)="importarItensSelecionados()">
+          <ion-icon name="download-outline" slot="start"></ion-icon>
+          Importar {{ selectedCompareItemIds.size }} item(ns) para esta lista
+        </ion-button>
+      </ion-toolbar>
+    </ion-footer>
+  </ng-template>
+</ion-modal>
