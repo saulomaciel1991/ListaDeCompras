@@ -243,6 +243,16 @@ export class ListItemService {
   }
 
   /**
+   * Exclui múltiplos itens de listas de forma atômica
+   */
+  async deleteBatch(ids: string[]): Promise<void> {
+    const rawItems = await this.getRawItems();
+    const idSet = new Set(ids);
+    this._itemsCache = rawItems.filter((i) => !idSet.has(i.id));
+    await this.storage.set(STORAGE_KEYS.LIST_ITEMS, this._itemsCache);
+  }
+
+  /**
    * Desmarca todos os itens do carrinho de uma lista
    */
   async clearCart(listId: string): Promise<void> {

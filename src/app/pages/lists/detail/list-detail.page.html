@@ -8,6 +8,9 @@
       <ion-button (click)="abrirModalComparar()" title="Comparar e importar de outra lista">
         <ion-icon name="git-compare-outline" slot="icon-only"></ion-icon>
       </ion-button>
+      <ion-button (click)="abrirSeletorAdicionarCategoriaDoCatalogo()" title="Adicionar categoria do catálogo">
+        <ion-icon name="folder-open-outline" slot="icon-only"></ion-icon>
+      </ion-button>
       <ion-button (click)="renomearLista()" title="Renomear lista">
         <ion-icon name="create-outline" slot="icon-only"></ion-icon>
       </ion-button>
@@ -51,16 +54,36 @@
     <div *ngFor="let group of groupedItems; trackBy: trackByGroupId" class="category-section">
       <!-- Cabeçalho do Corredor -->
       <div class="category-header" [class.completed]="group.pendingItems.length === 0">
-        <ion-icon name="pricetag-outline"></ion-icon>
-        <span class="category-title">{{ group.categoryName }}</span>
-        <span class="category-count">
-          <ng-container *ngIf="group.pendingItems.length > 0">
-            {{ group.pendingItems.length }} a comprar
-          </ng-container>
-          <ng-container *ngIf="group.pendingItems.length === 0">
-            ✔ Concluído ({{ group.purchasedItems.length }})
-          </ng-container>
-        </span>
+        <div class="category-header-info">
+          <ion-icon name="pricetag-outline"></ion-icon>
+          <span class="category-title">{{ group.categoryName }}</span>
+          <span class="category-count">
+            <ng-container *ngIf="group.pendingItems.length > 0">
+              {{ group.pendingItems.length }} a comprar
+            </ng-container>
+            <ng-container *ngIf="group.pendingItems.length === 0">
+              ✔ Concluído ({{ group.purchasedItems.length }})
+            </ng-container>
+          </span>
+        </div>
+        <div class="category-header-actions">
+          <ion-button
+            fill="clear"
+            size="small"
+            color="primary"
+            (click)="adicionarProdutosDaCategoriaNaLista(group, $event)"
+            title="Adicionar mais produtos desta categoria">
+            <ion-icon name="add-circle-outline" slot="icon-only"></ion-icon>
+          </ion-button>
+          <ion-button
+            fill="clear"
+            size="small"
+            color="danger"
+            (click)="removerCategoriaDaLista(group, $event)"
+            title="Remover toda a categoria desta lista">
+            <ion-icon name="trash-outline" slot="icon-only"></ion-icon>
+          </ion-button>
+        </div>
       </div>
 
       <!-- 1. Itens Pendentes (A Comprar) -->
@@ -491,31 +514,57 @@
         <p>Todos os itens da lista selecionada já estão presentes nesta lista.</p>
       </div>
 
-      <!-- Lista de Itens Ausentes -->
-      <ion-list *ngIf="compareSourceListId && !isComparing && compareMissingItems.length > 0">
-        <ion-item
-          *ngFor="let item of compareMissingItems"
-          class="compare-item"
-          [class.item-selected]="selectedCompareItemIds.has(item.id)">
-          <ion-checkbox
-            slot="start"
-            [checked]="selectedCompareItemIds.has(item.id)"
-            (ionChange)="toggleCompareItemSelection(item.id, $event)">
-          </ion-checkbox>
-          <ion-label (click)="toggleCompareItemId(item.id)" style="cursor: pointer;">
-            <h2>{{ item.product_name }}</h2>
-            <p class="category-badge">
-              <ion-badge color="light">{{ item.category_name || 'OUTROS' }}</ion-badge>
-              <span *ngIf="item.brand" class="brand-text"> • {{ item.brand }}</span>
-            </p>
-            <p class="meta-text">
-              Qtd: <strong>{{ item.purchase_quantity }} {{ item.unit_primary }}</strong>
-              <span *ngIf="item.unit_price_primary > 0"> • {{ currencyFormatter.format(item.unit_price_primary) }}/{{ item.unit_primary }}</span>
-              <span *ngIf="item.total_price > 0"> (Total: {{ currencyFormatter.format(item.total_price) }})</span>
-            </p>
-          </ion-label>
-        </ion-item>
-      </ion-list>
+      <!-- Grupos de Itens Ausentes por Categoria -->
+      <div *ngIf="compareSourceListId && !isComparing && compareMissingGroups.length > 0" class="compare-groups-container">
+        <div *ngFor="let group of compareMissingGroups" class="compare-category-block">
+          <!-- Cabeçalho da Categoria com Checkbox Mestre -->
+          <div class="compare-category-header" (click)="toggleCategoryGroupSelection(group)">
+            <ion-checkbox
+              [checked]="isCategoryGroupAllSelected(group)"
+              (click)="$event.stopPropagation()"
+              (ionChange)="toggleCategoryGroupSelection(group)">
+            </ion-checkbox>
+            <div class="compare-cat-title-col">
+              <span class="compare-cat-name">{{ group.categoryName }}</span>
+              <span class="compare-cat-badge">
+                {{ getCategoryGroupSelectedCount(group) }} de {{ group.items.length }} selecionado(s)
+              </span>
+            </div>
+            <ion-button
+              fill="clear"
+              size="small"
+              class="cat-toggle-btn"
+              (click)="$event.stopPropagation(); toggleCategoryGroupSelection(group)">
+              {{ isCategoryGroupAllSelected(group) ? 'Desmarcar Categoria' : 'Marcar Categoria' }}
+            </ion-button>
+          </div>
+
+          <!-- Itens da Categoria -->
+          <ion-list lines="full" class="compare-category-items">
+            <ion-item
+              *ngFor="let item of group.items"
+              class="compare-item"
+              [class.item-selected]="selectedCompareItemIds.has(item.id)">
+              <ion-checkbox
+                slot="start"
+                [checked]="selectedCompareItemIds.has(item.id)"
+                (ionChange)="toggleCompareItemSelection(item.id, $event)">
+              </ion-checkbox>
+              <ion-label (click)="toggleCompareItemId(item.id)" style="cursor: pointer;">
+                <h2>{{ item.product_name }}</h2>
+                <p class="category-badge" *ngIf="item.brand">
+                  <span class="brand-text">{{ item.brand }}</span>
+                </p>
+                <p class="meta-text">
+                  Qtd: <strong>{{ item.purchase_quantity }} {{ item.unit_primary }}</strong>
+                  <span *ngIf="item.unit_price_primary > 0"> • {{ currencyFormatter.format(item.unit_price_primary) }}/{{ item.unit_primary }}</span>
+                  <span *ngIf="item.total_price > 0"> (Total: {{ currencyFormatter.format(item.total_price) }})</span>
+                </p>
+              </ion-label>
+            </ion-item>
+          </ion-list>
+        </div>
+      </div>
     </ion-content>
 
     <!-- Rodapé de Ação: Importar Itens -->

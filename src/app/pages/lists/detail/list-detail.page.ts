@@ -33,6 +33,8 @@ import {
   downloadOutline,
   checkmarkDoneOutline,
   checkboxOutline,
+  folderOpenOutline,
+  addCircleOutline,
 } from 'ionicons/icons';
 import { ListService } from '../../../core/services/list.service';
 import { ListItemService } from '../../../core/services/list-item.service';
@@ -57,6 +59,13 @@ interface CategoryGroup {
   orderIndex: number;
   pendingItems: ListItem[];
   purchasedItems: ListItem[];
+  items: ListItem[];
+}
+
+export interface CompareCategoryGroup {
+  categoryId: string | null;
+  categoryName: string;
+  orderIndex: number;
   items: ListItem[];
 }
 
@@ -98,6 +107,7 @@ export class ListDetailPage implements OnInit, OnDestroy {
   compareSourceListId = '';
   availableSourceLists: ShoppingList[] = [];
   compareMissingItems: ListItem[] = [];
+  compareMissingGroups: CompareCategoryGroup[] = [];
   selectedCompareItemIds = new Set<string>();
   isComparing = false;
 
@@ -162,6 +172,8 @@ export class ListDetailPage implements OnInit, OnDestroy {
       downloadOutline,
       checkmarkDoneOutline,
       checkboxOutline,
+      folderOpenOutline,
+      addCircleOutline,
     });
   }
 
@@ -843,6 +855,7 @@ export class ListDetailPage implements OnInit, OnDestroy {
     this.isCompareModalOpen = false;
     this.compareSourceListId = '';
     this.compareMissingItems = [];
+    this.compareMissingGroups = [];
     this.selectedCompareItemIds.clear();
     this.cdr.detectChanges();
   }
@@ -855,6 +868,7 @@ export class ListDetailPage implements OnInit, OnDestroy {
   async executarComparacao() {
     if (!this.compareSourceListId) {
       this.compareMissingItems = [];
+      this.compareMissingGroups = [];
       this.selectedCompareItemIds.clear();
       return;
     }
@@ -870,6 +884,30 @@ export class ListDetailPage implements OnInit, OnDestroy {
       this.compareMissingItems = missing;
       // Por padrão, já marca todos os itens ausentes para conveniência
       this.selectedCompareItemIds = new Set(missing.map((m) => m.id));
+
+      // Agrupa os itens ausentes por categoria para seleção mestre ou avulsa
+      const groupMap = new Map<string, CompareCategoryGroup>();
+      for (const item of missing) {
+        const catName = item.category_name || 'OUTROS';
+        const catId = item.category_id || null;
+        const catOrder = item.category_order_index !== undefined ? item.category_order_index : 999;
+        const key = catId || catName;
+
+        if (!groupMap.has(key)) {
+          groupMap.set(key, {
+            categoryId: catId,
+            categoryName: catName,
+            orderIndex: catOrder,
+            items: [],
+          });
+        }
+        groupMap.get(key)!.items.push(item);
+      }
+
+      this.compareMissingGroups = Array.from(groupMap.values()).sort((a, b) => {
+        if (a.orderIndex !== b.orderIndex) return a.orderIndex - b.orderIndex;
+        return a.categoryName.localeCompare(b.categoryName);
+      });
     } catch (err) {
       console.error('Erro ao comparar listas:', err);
       this.mostrarToast('Erro ao comparar listas.');
@@ -877,6 +915,31 @@ export class ListDetailPage implements OnInit, OnDestroy {
       this.isComparing = false;
       this.cdr.detectChanges();
     }
+  }
+
+  // Métodos de seleção por categoria no modal de comparação
+  isCategoryGroupAllSelected(group: CompareCategoryGroup): boolean {
+    if (!group.items.length) return false;
+    return group.items.every((i) => this.selectedCompareItemIds.has(i.id));
+  }
+
+  getCategoryGroupSelectedCount(group: CompareCategoryGroup): number {
+    return group.items.filter((i) => this.selectedCompareItemIds.has(i.id)).length;
+  }
+
+  toggleCategoryGroupSelection(group: CompareCategoryGroup, event?: any) {
+    if (event) {
+      event.stopPropagation();
+    }
+    const allSelected = this.isCategoryGroupAllSelected(group);
+    if (allSelected) {
+      // Remove a categoria inteira da seleção
+      group.items.forEach((i) => this.selectedCompareItemIds.delete(i.id));
+    } else {
+      // Adiciona a categoria inteira à seleção
+      group.items.forEach((i) => this.selectedCompareItemIds.add(i.id));
+    }
+    this.cdr.detectChanges();
   }
 
   get isAllCompareSelected(): boolean {
@@ -946,6 +1009,159 @@ export class ListDetailPage implements OnInit, OnDestroy {
       console.error('Erro ao importar itens:', err);
       this.mostrarToast('Erro ao importar itens selecionados.');
     }
+  }
+
+  // --- Ações de Categoria na Tela Principal da Lista ---
+
+  async removerCategoriaDaLista(group: CategoryGroup, event?: Event) {
+    if (event) {
+      event.stopPropagation();
+    }
+    const totalItens = group.items.length;
+    if (totalItens === 0) return;
+
+    const alert = await this.alertController.create({
+      header: 'Remover Categoria',
+      message: `Deseja realmente remover todos os ${totalItens} item(ns) da categoria "${group.categoryName}" desta lista de compras?`,
+      buttons: [
+        { text: 'Cancelar', role: 'cancel' },
+        {
+          text: 'Remover Todos',
+          role: 'destructive',
+          handler: () => {
+            this.ngZone.run(async () => {
+              try {
+                const ids = group.items.map((i) => i.id);
+                await this.listItemService.deleteBatch(ids);
+                this.mostrarToast(`${totalItens} item(ns) da categoria "${group.categoryName}" removidos.`);
+                await this.carregarDados();
+              } catch (err) {
+                console.error('Erro ao remover categoria da lista:', err);
+                this.mostrarToast('Erro ao remover itens da categoria.');
+              }
+            });
+          },
+        },
+      ],
+    });
+    await alert.present();
+  }
+
+  async adicionarProdutosDaCategoriaNaLista(group: CategoryGroup, event?: Event) {
+    if (event) {
+      event.stopPropagation();
+    }
+    await this.abrirModalProdutosPorCategoria(group.categoryId, group.categoryName);
+  }
+
+  async abrirSeletorAdicionarCategoriaDoCatalogo() {
+    const cats = await this.categoryService.getAll();
+    if (cats.length === 0) {
+      this.mostrarToast('Nenhuma categoria cadastrada no catálogo.');
+      return;
+    }
+
+    const inputs = cats.map((c, idx) => ({
+      name: 'category',
+      type: 'radio' as const,
+      label: c.name,
+      value: c.id,
+      checked: idx === 0,
+    }));
+
+    const alert = await this.alertController.create({
+      header: 'Adicionar Categoria',
+      subHeader: 'Selecione a categoria do catálogo para adicionar seus produtos:',
+      inputs: inputs,
+      buttons: [
+        { text: 'Cancelar', role: 'cancel' },
+        {
+          text: 'Continuar',
+          handler: (catId) => {
+            if (catId) {
+              const selectedCat = cats.find((c) => c.id === catId);
+              this.ngZone.run(async () => {
+                await this.abrirModalProdutosPorCategoria(
+                  catId,
+                  selectedCat ? selectedCat.name : 'Categoria'
+                );
+              });
+            }
+          },
+        },
+      ],
+    });
+    await alert.present();
+  }
+
+  async abrirModalProdutosPorCategoria(categoryId: string | null, categoryName: string) {
+    const allProducts = await this.productService.getAll();
+    const existingProductIds = new Set(this.allItems.map((i) => i.product_id));
+
+    const available = allProducts.filter((p) => {
+      const matchesCat = categoryId
+        ? p.category_id === categoryId
+        : (!p.category_id || p.category_name === categoryName);
+      return matchesCat && !existingProductIds.has(p.id);
+    });
+
+    if (available.length === 0) {
+      this.mostrarToast(`Todos os produtos de "${categoryName}" já estão na lista!`);
+      return;
+    }
+
+    const inputs = available.map((p) => ({
+      name: 'products',
+      type: 'checkbox' as const,
+      label: p.name,
+      value: p.id,
+      checked: true, // Já vem pré-marcado para permitir adicionar a categoria inteira com 1 clique
+    }));
+
+    const alert = await this.alertController.create({
+      header: `Adicionar "${categoryName}"`,
+      subHeader: `Selecione os produtos para incluir (${available.length} disponíveis):`,
+      inputs: inputs,
+      buttons: [
+        { text: 'Cancelar', role: 'cancel' },
+        {
+          text: 'Adicionar',
+          handler: (selectedIds: string[]) => {
+            if (!selectedIds || selectedIds.length === 0) {
+              this.mostrarToast('Nenhum produto selecionado.');
+              return;
+            }
+            this.ngZone.run(async () => {
+              try {
+                const prodsToAdd = available.filter((p) => selectedIds.includes(p.id));
+                const batch = prodsToAdd.map((p) => ({
+                  list_id: this.listId,
+                  product_id: p.id,
+                  brand: '',
+                  purchase_quantity: 1,
+                  unit_primary: p.unit_primary || 'un',
+                  conversion_type: p.conversion_type || 'MULTIPLY',
+                  conversion_factor: p.conversion_factor || 1.0,
+                  unit_secondary: p.unit_secondary || 'un',
+                  unit_price_primary: 0,
+                  price_per_secondary_unit: 0,
+                  total_price: 0,
+                  is_checked: 0,
+                }));
+                await this.listItemService.createBatch(batch);
+                this.mostrarToast(`${batch.length} produto(s) adicionado(s) à lista!`);
+                await this.carregarDados();
+              } catch (err) {
+                console.error('Erro ao adicionar produtos da categoria:', err);
+                this.mostrarToast('Erro ao adicionar produtos.');
+              }
+            });
+          },
+        },
+      ],
+    });
+
+    await alert.present();
   }
 
   private async mostrarToast(mensagem: string) {
