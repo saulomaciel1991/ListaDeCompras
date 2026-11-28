@@ -583,3 +583,72 @@
     </ion-footer>
   </ng-template>
 </ion-modal>
+
+<!-- Modal de Adicionar Produtos por Categoria (com Marcar/Desmarcar Todos) -->
+<ion-modal [isOpen]="isCategoryAddModalOpen" (didDismiss)="fecharModalProdutosPorCategoria()">
+  <ng-template>
+    <ion-header>
+      <ion-toolbar color="primary">
+        <ion-title>Adicionar de "{{ categoryAddName }}"</ion-title>
+        <ion-buttons slot="end">
+          <ion-button (click)="fecharModalProdutosPorCategoria()">
+            <ion-icon name="close-outline" slot="icon-only"></ion-icon>
+          </ion-button>
+        </ion-buttons>
+      </ion-toolbar>
+
+      <!-- Barra de Marcar/Desmarcar Todos -->
+      <ion-toolbar color="light" class="compare-action-toolbar">
+        <div class="compare-select-all-row">
+          <ion-checkbox
+            [checked]="isAllCategoryAddSelected"
+            (ionChange)="alternarSelecionarTodosCategoriaAdd($event)">
+          </ion-checkbox>
+          <span class="compare-counter">
+            {{ selectedCategoryAddProductIds.size }} de {{ categoryAddAvailableProducts.length }} selecionado(s)
+          </span>
+        </div>
+      </ion-toolbar>
+    </ion-header>
+
+    <ion-content class="category-add-modal-content">
+      <ion-list lines="full">
+        <ion-item
+          *ngFor="let prod of categoryAddAvailableProducts"
+          class="compare-item"
+          [class.item-selected]="selectedCategoryAddProductIds.has(prod.id)">
+          <ion-checkbox
+            slot="start"
+            [checked]="selectedCategoryAddProductIds.has(prod.id)"
+            (ionChange)="toggleCategoryAddProduct(prod.id, $event)">
+          </ion-checkbox>
+          <ion-label (click)="toggleCategoryAddProductId(prod.id)" style="cursor: pointer;">
+            <h2>{{ prod.name }}</h2>
+            <p class="conversion-text">
+              <span *ngIf="prod.conversion_type === 'MULTIPLY'">
+                1 {{ prod.unit_primary }} = {{ prod.conversion_factor }} {{ prod.unit_secondary }}
+              </span>
+              <span *ngIf="prod.conversion_type === 'DIVIDE'">
+                1 {{ prod.unit_primary }} = 1/{{ prod.conversion_factor }} {{ prod.unit_secondary }}
+              </span>
+            </p>
+          </ion-label>
+        </ion-item>
+      </ion-list>
+    </ion-content>
+
+    <ion-footer>
+      <ion-toolbar color="primary">
+        <ion-button
+          expand="full"
+          fill="clear"
+          color="light"
+          [disabled]="selectedCategoryAddProductIds.size === 0"
+          (click)="confirmarAdicionarProdutosPorCategoria()">
+          <ion-icon name="add-circle-outline" slot="start"></ion-icon>
+          Adicionar {{ selectedCategoryAddProductIds.size }} produto(s) à lista
+        </ion-button>
+      </ion-toolbar>
+    </ion-footer>
+  </ng-template>
+</ion-modal>

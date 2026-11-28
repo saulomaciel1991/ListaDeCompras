@@ -111,6 +111,12 @@ export class ListDetailPage implements OnInit, OnDestroy {
   selectedCompareItemIds = new Set<string>();
   isComparing = false;
 
+  // Controle do Modal de Adicionar Produtos por Categoria
+  isCategoryAddModalOpen = false;
+  categoryAddName = '';
+  categoryAddAvailableProducts: Product[] = [];
+  selectedCategoryAddProductIds = new Set<string>();
+
   // Catálogo para Autocomplete
   catalogProducts: Product[] = [];
   filteredCatalog: Product[] = [];
@@ -1110,58 +1116,92 @@ export class ListDetailPage implements OnInit, OnDestroy {
       return;
     }
 
-    const inputs = available.map((p) => ({
-      name: 'products',
-      type: 'checkbox' as const,
-      label: p.name,
-      value: p.id,
-      checked: true, // Já vem pré-marcado para permitir adicionar a categoria inteira com 1 clique
-    }));
+    this.categoryAddName = categoryName;
+    this.categoryAddAvailableProducts = available;
+    // Pré-marca todos os produtos para facilitar adicionar a categoria inteira com 1 clique
+    this.selectedCategoryAddProductIds = new Set(available.map((p) => p.id));
+    this.isCategoryAddModalOpen = true;
+    this.cdr.detectChanges();
+  }
 
-    const alert = await this.alertController.create({
-      header: `Adicionar "${categoryName}"`,
-      subHeader: `Selecione os produtos para incluir (${available.length} disponíveis):`,
-      inputs: inputs,
-      buttons: [
-        { text: 'Cancelar', role: 'cancel' },
-        {
-          text: 'Adicionar',
-          handler: (selectedIds: string[]) => {
-            if (!selectedIds || selectedIds.length === 0) {
-              this.mostrarToast('Nenhum produto selecionado.');
-              return;
-            }
-            this.ngZone.run(async () => {
-              try {
-                const prodsToAdd = available.filter((p) => selectedIds.includes(p.id));
-                const batch = prodsToAdd.map((p) => ({
-                  list_id: this.listId,
-                  product_id: p.id,
-                  brand: '',
-                  purchase_quantity: 1,
-                  unit_primary: p.unit_primary || 'un',
-                  conversion_type: p.conversion_type || 'MULTIPLY',
-                  conversion_factor: p.conversion_factor || 1.0,
-                  unit_secondary: p.unit_secondary || 'un',
-                  unit_price_primary: 0,
-                  price_per_secondary_unit: 0,
-                  total_price: 0,
-                  is_checked: 0,
-                }));
-                await this.listItemService.createBatch(batch);
-                this.mostrarToast(`${batch.length} produto(s) adicionado(s) à lista!`);
-                await this.carregarDados();
-              } catch (err) {
-                console.error('Erro ao adicionar produtos da categoria:', err);
-                this.mostrarToast('Erro ao adicionar produtos.');
-              }
-            });
-          },
-        },
-      ],
-    });
+  fecharModalProdutosPorCategoria() {
+    this.isCategoryAddModalOpen = false;
+    this.categoryAddName = '';
+    this.categoryAddAvailableProducts = [];
+    this.selectedCategoryAddProductIds.clear();
+    this.cdr.detectChanges();
+  }
 
-    await alert.present();
+  get isAllCategoryAddSelected(): boolean {
+    if (this.categoryAddAvailableProducts.length === 0) return false;
+    return this.categoryAddAvailableProducts.every((p) =>
+      this.selectedCategoryAddProductIds.has(p.id)
+    );
+  }
+
+  alternarSelecionarTodosCategoriaAdd(event: any) {
+    if (event.detail.checked) {
+      this.categoryAddAvailableProducts.forEach((p) =>
+        this.selectedCategoryAddProductIds.add(p.id)
+      );
+    } else {
+      this.selectedCategoryAddProductIds.clear();
+    }
+    this.cdr.detectChanges();
+  }
+
+  toggleCategoryAddProduct(productId: string, event: any) {
+    if (event.detail.checked) {
+      this.selectedCategoryAddProductIds.add(productId);
+    } else {
+      this.selectedCategoryAddProductIds.delete(productId);
+    }
+    this.cdr.detectChanges();
+  }
+
+  toggleCategoryAddProductId(productId: string) {
+    if (this.selectedCategoryAddProductIds.has(productId)) {
+      this.selectedCategoryAddProductIds.delete(productId);
+    } else {
+      this.selectedCategoryAddProductIds.add(productId);
+    }
+    this.cdr.detectChanges();
+  }
+
+  async confirmarAdicionarProdutosPorCategoria() {
+    if (this.selectedCategoryAddProductIds.size === 0) {
+      this.mostrarToast('Selecione pelo menos um produto para adicionar.');
+      return;
+    }
+
+    const prodsToAdd = this.categoryAddAvailableProducts.filter((p) =>
+      this.selectedCategoryAddProductIds.has(p.id)
+    );
+
+    try {
+      const batch = prodsToAdd.map((p) => ({
+        list_id: this.listId,
+        product_id: p.id,
+        brand: '',
+        purchase_quantity: 1,
+        unit_primary: p.unit_primary || 'un',
+        conversion_type: p.conversion_type || 'MULTIPLY',
+        conversion_factor: p.conversion_factor || 1.0,
+        unit_secondary: p.unit_secondary || 'un',
+        unit_price_primary: 0,
+        price_per_secondary_unit: 0,
+        total_price: 0,
+        is_checked: 0,
+      }));
+
+      await this.listItemService.createBatch(batch);
+      this.mostrarToast(`${batch.length} produto(s) adicionado(s) à lista!`);
+      this.fecharModalProdutosPorCategoria();
+      await this.carregarDados();
+    } catch (err) {
+      console.error('Erro ao adicionar produtos da categoria:', err);
+      this.mostrarToast('Erro ao adicionar produtos.');
+    }
   }
 
   private async mostrarToast(mensagem: string) {
